@@ -1871,6 +1871,11 @@ export function runPixAction(id: string, cancel = false) {
   return request<PixAnswer>(`/api/pix/action/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ cancel }) })
 }
 
+/** Cuántas alertas tiene PIX para este usuario (para el contador del botón). */
+export function getPixAlerts() {
+  return request<{ count: number; urgent: boolean }>("/api/pix/alerts")
+}
+
 export function clearPix() {
   return request<{ ok: true }>("/api/pix", { method: "DELETE" })
 }

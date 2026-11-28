@@ -3,6 +3,8 @@ import { errorMessage } from "../../lib/errors"
 import { cancelAction, isPending, previewFile, runAction } from "../../lib/pix/actions"
 import { answer, ASSISTANT_NAME, checkRate, suggestionsFor } from "../../lib/pix/engine"
 import { clearHistory, getHistory, pruneHistory, saveMessage } from "../../lib/pix/history"
+import { dailyBriefing, pixAlerts, recordMiss } from "../../lib/pix/proactive"
+import { prisma } from "../../lib/db"
 import { requireApiTenant, type AuthedRequest } from "../tenant"
 
 /** Asistente PIX: historial, preguntas, archivos (plantillas) y acciones con confirmación. Todo se resuelve en el servidor. */
@@ -10,13 +12,40 @@ export function registerPixRoutes(app: Express) {
   app.get("/api/pix", requireApiTenant, async (req: AuthedRequest, res) => {
     try {
       const ctx = req.tenant!
+      // Primer ingreso del día: PIX deja su resumen con las alertas (una vez por día y usuario).
+      const today = new Date()
+      today.setHours(0, 0, 0, 0)
+      const already = await prisma.assistantMessage.findFirst({
+        where: { businessId: ctx.businessId, userId: ctx.userId, role: "assistant", createdAt: { gte: today }, sourcesJson: { contains: '"daily_briefing"' } },
+        select: { id: true },
+      })
+      let briefingSuggestions: string[] = []
+      if (!already) {
+        try {
+          const brief = await dailyBriefing(ctx)
+          briefingSuggestions = brief.suggestions
+          await saveMessage(ctx, "assistant", brief.text, { source: "daily_briefing", kpis: brief.kpis, links: [] })
+        } catch (error) {
+          console.error("[pix] resumen del día:", errorMessage(error))
+        }
+      }
       const messages = (await getHistory(ctx)).map((message) => {
         // El botón «Aplicar» solo sigue activo si la acción aún está pendiente.
         const sources = message.sources as { action?: { id: string } } | null
         if (sources?.action && !isPending(sources.action.id)) return { ...message, sources: { ...sources, action: undefined } }
         return message
       })
-      res.json({ name: ASSISTANT_NAME, messages, suggestions: suggestionsFor(ctx) })
+      res.json({ name: ASSISTANT_NAME, messages, suggestions: [...new Set([...briefingSuggestions, ...suggestionsFor(ctx)])] })
+    } catch (error) {
+      res.status(500).json({ error: errorMessage(error) })
+    }
+  })
+
+  // Contador del botón de PIX: alertas del momento según el rol (con caché de 5 minutos).
+  app.get("/api/pix/alerts", requireApiTenant, async (req: AuthedRequest, res) => {
+    try {
+      const alerts = await pixAlerts(req.tenant!)
+      res.json({ count: alerts.length, urgent: alerts.some((a) => a.level === "red"), alerts })
     } catch (error) {
       res.status(500).json({ error: errorMessage(error) })
     }
@@ -43,6 +72,8 @@ export function registerPixRoutes(app: Express) {
         result = { reply: "Tuve un problema al consultar eso. Intenta de nuevo o pregunta de otra forma.", links: [], suggestions: [], source: "error" }
       }
       const id = await saveMessage(ctx, "assistant", result.reply, { links: result.links, source: result.source, action: result.action, kpis: "kpis" in result ? result.kpis : undefined })
+      // Lo que PIX no supo responder se guarda para revisarlo y enseñárselo después.
+      if (result.source === "fallback" || result.source === "product_not_found") recordMiss(ctx, message).catch(() => undefined)
       pruneHistory(ctx).catch(() => undefined)
       res.json({ ...result, id })
     } catch (error) {

@@ -449,7 +449,10 @@ export async function deadStock(ctx: TenantContext, days = 30): Promise<ToolResu
  * Qué comprar: ritmo de venta de los últimos 30 días contra el stock actual.
  * Sugiere cubrir 14 días y respeta el stock mínimo y el máximo del producto.
  */
-export async function reorderSuggestion(ctx: TenantContext): Promise<ToolResult> {
+export type ReorderRow = { id: string; name: string; brand: string; stock: number; perDay: number; daysLeft: number; buy: number; unit: string; cost: number }
+
+/** Regla de «¿qué debo comprar?»: ritmo de venta de 30 días, cubrir ~14 días, respetando mínimo y máximo. */
+export async function reorderRows(ctx: TenantContext): Promise<ReorderRow[]> {
   const window = 30
   const since = new Date(Date.now() - window * DAY)
   const [products, lines] = await Promise.all([
@@ -464,7 +467,7 @@ export async function reorderSuggestion(ctx: TenantContext): Promise<ToolResult>
   ])
   const sold = new Map<string, number>()
   for (const line of lines) sold.set(line.productId, (sold.get(line.productId) ?? 0) + line.baseQuantity)
-  const rows: { name: string; brand: string; stock: number; perDay: number; daysLeft: number; buy: number; unit: string; cost: number }[] = []
+  const rows: ReorderRow[] = []
   for (const p of products) {
     const stock = p.balances.reduce((sum, b) => sum + b.quantity, 0)
     const perDay = (sold.get(p.id) ?? 0) / window
@@ -475,10 +478,14 @@ export async function reorderSuggestion(ctx: TenantContext): Promise<ToolResult>
     if (!needs) continue
     const buy = Math.max(0, Math.ceil((capped - stock) / 10_000) * 10_000)
     if (buy <= 0) continue
-    rows.push({ name: p.name, brand: p.brand?.name ?? "Sin marca", stock, perDay, daysLeft, buy, unit: p.baseUnit.symbol, cost: mulScale(p.costPrice, buy) })
+    rows.push({ id: p.id, name: p.name, brand: p.brand?.name ?? "Sin marca", stock, perDay, daysLeft, buy, unit: p.baseUnit.symbol, cost: mulScale(p.costPrice, buy) })
   }
+  return rows.sort((a, b) => a.daysLeft - b.daysLeft)
+}
+
+export async function reorderSuggestion(ctx: TenantContext): Promise<ToolResult> {
+  const rows = await reorderRows(ctx)
   if (!rows.length) return { text: "Con el ritmo de venta de los últimos 30 días no hace falta reponer nada urgente. ✅" }
-  rows.sort((a, b) => a.daysLeft - b.daysLeft)
   const showCost = canSeeCost(ctx)
   const total = rows.reduce((sum, r) => sum + r.cost, 0)
   return {
@@ -490,6 +497,7 @@ export async function reorderSuggestion(ctx: TenantContext): Promise<ToolResult>
       }),
       rows.length > 15 ? `…y ${rows.length - 15} más.` : "",
       showCost ? `\nInversión estimada al último costo: **${money(total, ctx.currency)}**.` : "",
+      can(ctx.role, "purchases", ctx.grants) ? "\n👉 Dime **«arma el requerimiento»** y te dejo esta lista lista en Compras → Requerimiento." : "",
     ]
       .filter(Boolean)
       .join("\n"),

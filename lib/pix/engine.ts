@@ -14,6 +14,7 @@ import { fold, foldKeepNumbers, money, parsePeriod, searchTerms, type Period } f
 import { prisma } from "@/lib/db"
 import { templateRequest, textAction, type PixAction } from "@/lib/pix/actions"
 import { expertTopic, growthPlan, metrics, productInsight, topicScore } from "@/lib/pix/advisor"
+import { clearMisses, missesReport, pixAlerts, wantsClearMisses, wantsMisses } from "@/lib/pix/proactive"
 
 export const ASSISTANT_NAME = "PIX"
 
@@ -67,6 +68,7 @@ export function suggestionsFor(ctx: TenantContext): string[] {
   if (has(ctx, "adjust")) out.push("Dame la plantilla de stock")
   if (data.canReports(ctx)) out.splice(1, 0, "¿Cómo hago crecer mi negocio?")
   out.push("Análisis del producto más vendido", "Ideas de promociones para vender más")
+  out.unshift("¿Qué alertas tengo hoy?")
   out.push("Precio de leche Gloria en supermercados", "Feriados y fechas comerciales que se vienen", "¿Para qué sirve Almacenes?")
   return out
 }
@@ -360,12 +362,27 @@ export async function answer(ctx: TenantContext, message: string): Promise<PixRe
   const mem = await memoryCommand(ctx, text, m)
   if (mem) return mem
 
+  // Preguntas que PIX no entendió (para el dueño y el administrador).
+  if (wantsClearMisses(m)) return { reply: await clearMisses(ctx), links: [], suggestions: [], source: "misses_cleared" }
+  if (wantsMisses(m)) return { reply: await missesReport(ctx), links: [], suggestions: [], source: "misses" }
+  // «¿Qué alertas tengo?», «¿qué debo atender hoy?»
+  if (/^(?:que |cuales )?(?:alertas|avisos|pendientes)(?: tengo| hay)?(?: hoy| para hoy)?$|que (debo|tengo que) (atender|revisar|hacer) hoy|que hay pendiente|mis alertas|alertas de hoy/.test(m)) {
+    const alerts = await pixAlerts(ctx, true)
+    if (!alerts.length) return { reply: "Todo en orden: no tengo alertas para ti ahora. ✅", links: [], suggestions: [], source: "alerts" }
+    return {
+      reply: [`**🔔 Para atender (${alerts.length}):**`, ...alerts.map((a) => `- ${a.level === "red" ? "🔴" : a.level === "gold" ? "🟡" : "🔵"} ${a.text}`)].join(NL),
+      links: alerts.filter((a) => a.href).map((a) => ({ label: a.href === "/caja/cierre" ? "Cierre de caja" : "Comprobantes", href: a.href! })),
+      suggestions: [...new Set(alerts.filter((a) => a.ask).map((a) => a.ask!))],
+      source: "alerts",
+    }
+  }
+
   // Cambios en el sistema (siempre con confirmación) y entrega de plantillas.
   const change = await textAction(ctx, text, foldKeepNumbers(text))
   if (change) return { ...change, suggestions: change.suggestions ?? [] }
   const template = templateRequest(ctx, m)
   if (template) return { ...template, suggestions: [] }
-  if (/como (creo|crear|agrego|agregar|registro|registrar|modifico|modificar|cambio|cambiar|edito|editar) (un |una |los |mis |el )?productos?( nuevos?)? (contigo|con pix|por (el )?chat|escribiendo|aqui)/.test(m) || /^(que cambios puedes hacer|puedes (crear|modificar|cambiar) productos)/.test(m)) {
+  if (/como (creo|crear|agrego|agregar|registro|registrar|modifico|modificar|cambio|cambiar|edito|editar) (un |una |los |mis |el )?productos?( nuevos?)? (contigo|con pix|por (el )?chat|escribiendo|aqui)/.test(m) || /^(que cambios puedes hacer|que acciones puedes hacer|que puedes registrar|puedes (crear|modificar|cambiar|registrar) )/.test(m)) {
     const lines = [
       "¡Claro! Escríbeme la orden como se la dirías a un ayudante y te muestro una vista previa. **Nada se guarda hasta que pulses el botón.** 👇",
       "",
@@ -385,6 +402,12 @@ export async function answer(ctx: TenantContext, message: string): Promise<PixRe
       "**Muchos a la vez**",
       "- «Sube 5 % los precios de la marca gloria» · «Baja 0.20 soles a todo lo de la marca field» (por % se redondea a 10 céntimos)",
       "- O pídeme «dame la plantilla de productos», llénala en Excel y súbela con el clip 📎.",
+      "",
+      "**Caja, mermas, clientes y compras**",
+      "- «Registra un gasto de 20 soles de luz» · «Ingreso de 50 para sencillo» · «Retiro de 100 para el banco»",
+      "- «Registra 2 leches vencidas como merma» · «Se rompieron 3 botellas de aceite» · «Consumo interno 1 gaseosa»",
+      "- «Crea el cliente Juan Pérez dni 12345678 teléfono 987654321 límite 200» · «Cliente norte pagó 20 con yape»",
+      "- «Arma el requerimiento» con lo que te sugiero comprar",
       "",
       "**Antes de aplicar reviso:** nombres y códigos repetidos (y nombres casi iguales), que la unidad y el almacén existan, el dígito de control del código de barras, precios bajo el costo, margen menor a 10 %, por mayor más caro que el normal, presentaciones más caras que las unidades sueltas, saltos de precio de 40 % o más y tus permisos. Si el producto cambió desde la vista previa, no aplico nada.",
     ]

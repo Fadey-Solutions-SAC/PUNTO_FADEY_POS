@@ -36,7 +36,7 @@ import {
   CirclePlus,
 } from "lucide-react"
 import type { PanelBootstrap } from "../api"
-import { isServerReachable, logout, SERVER_EVENT } from "../api"
+import { getPixAlerts, isServerReachable, logout, SERVER_EVENT } from "../api"
 import { formatAppPath } from "../nav"
 import { setReaderEnabled } from "../components/Scanner"
 import { PixAvatar, PixChat } from "../components/PixChat"
@@ -205,6 +205,23 @@ export function Shell({ panel }: { panel: PanelBootstrap }) {
   const [accountOpen, setAccountOpen] = useState(false)
   const [noticesOpen, setNoticesOpen] = useState(false)
   const [pixOpen, setPixOpen] = useState(false)
+  const [pixAlerts, setPixAlerts] = useState<{ count: number; urgent: boolean }>({ count: 0, urgent: false })
+
+  // Contador de alertas de PIX: al entrar, cada 10 minutos y al cerrar el chat (si se resolvió algo).
+  useEffect(() => {
+    if (pixOpen) return
+    let alive = true
+    const load = () =>
+      getPixAlerts()
+        .then((data) => alive && setPixAlerts({ count: data.count, urgent: data.urgent }))
+        .catch(() => undefined)
+    load()
+    const timer = window.setInterval(load, 10 * 60 * 1000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [pixOpen])
   const [rail, setRail] = useState(false)
   const [online, setOnline] = useState(true)
   const [queued, setQueued] = useState(() => pendingCount())
@@ -383,12 +400,22 @@ export function Shell({ panel }: { panel: PanelBootstrap }) {
               setNoticesOpen(false)
               setAccountOpen(false)
             }}
-            aria-label="Asistente PIX"
+            aria-label={pixAlerts.count ? `Asistente PIX (${pixAlerts.count} alertas)` : "Asistente PIX"}
             title="Asistente PIX"
           >
             {pixOpen ? null : <span className="absolute -left-0.5 -top-0.5 size-[30px] animate-ping rounded-full bg-[#38bdf8]/30 [animation-duration:2.5s]" aria-hidden />}
             <PixAvatar size={28} />
             PIX
+            {pixAlerts.count > 0 && !pixOpen ? (
+              <span
+                className={`absolute -right-1.5 -top-1.5 grid min-w-[18px] place-items-center rounded-full px-1 text-[10px] font-black not-italic leading-[18px] shadow ring-2 ring-[var(--pf-panel)] ${
+                  pixAlerts.urgent ? "bg-rose-500 text-white" : "bg-[#f5b301] text-[#0a1a3f]"
+                }`}
+                title={`PIX tiene ${pixAlerts.count} alerta(s) para ti`}
+              >
+                {pixAlerts.count}
+              </span>
+            ) : null}
           </button>
 
           <div className="relative">

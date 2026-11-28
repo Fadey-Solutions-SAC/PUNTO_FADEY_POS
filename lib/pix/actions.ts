@@ -15,6 +15,27 @@ import type { TenantContext } from "@/lib/types"
 import type { Kpi, Link } from "@/lib/pix/data"
 import { applyCreate, applyEdit, barcodeLooksValid, restoreOriginal, checkCreate, checkEdit, describe, MIN_MARGIN, parseCreate, parseEdit, PRICE_JUMP, similarNames, type Fields } from "@/lib/pix/product-edit"
 import { applyBulk, applyToggle, checkBulk, checkToggle, parseBulk, parseToggle, type BulkOrder } from "@/lib/pix/catalog-ops"
+import {
+  applyAbono,
+  applyCustomer,
+  applyLoss,
+  applyRequirement,
+  checkAbono,
+  checkCash,
+  checkCustomer,
+  checkLoss,
+  checkRequirement,
+  parseAbono,
+  parseCash,
+  parseCustomer,
+  parseLoss,
+  wantsRequirement,
+  type AbonoOrder,
+  type CashOrder,
+  type CustomerOrder,
+  type LossOrder,
+} from "@/lib/pix/ops"
+import { addMovement } from "@/lib/cash"
 import { fold } from "@/lib/pix/text"
 
 export type PixAction = { id: string; label: string }
@@ -26,6 +47,11 @@ type Pending =
   | { kind: "product_edit"; productId: string; productName: string; fields: Fields }
   | { kind: "product_toggle"; productId: string; active: boolean }
   | { kind: "bulk_price"; ids: string[]; order: BulkOrder }
+  | { kind: "requirement"; lines: { productId: string; quantity: string }[] }
+  | { kind: "cash"; order: CashOrder }
+  | { kind: "loss"; productId: string; unitId: string; order: LossOrder }
+  | { kind: "customer"; order: CustomerOrder }
+  | { kind: "abono"; customerId: string; order: AbonoOrder }
 
 type Entry = Pending & { userId: string; businessId: string; expires: number }
 
@@ -197,6 +223,43 @@ export async function previewFile(ctx: TenantContext, file: Buffer, fileName: st
 /* ───────────── Crear y modificar productos escribiendo ───────────── */
 
 export async function textAction(ctx: TenantContext, text: string, m: string): Promise<ActionReply | null> {
+  // Requerimiento, caja, mermas, clientes y abonos.
+  if (wantsRequirement(m)) {
+    const check = await checkRequirement(ctx)
+    if (!check.ok || !check.lines) return { reply: check.text, links: [{ label: "Requerimiento", href: "/compras/requerimiento" }], source: "requirement_blocked" }
+    const id = keep(ctx, { kind: "requirement", lines: check.lines })
+    return { reply: check.text, links: [], source: "requirement_preview", kpis: check.kpis, action: { id, label: check.label! } }
+  }
+  const cash = parseCash(m, text)
+  if (cash) {
+    const check = await checkCash(ctx, cash)
+    if (!check.ok) return { reply: check.text, links: [{ label: "Caja", href: "/ventas" }], source: "cash_blocked" }
+    const id = keep(ctx, { kind: "cash", order: cash })
+    return { reply: check.text, links: [], source: "cash_preview", action: { id, label: check.label! } }
+  }
+  const customer = parseCustomer(m, text)
+  if (customer) {
+    const check = await checkCustomer(ctx, customer)
+    if (!check.ok) return { reply: check.text, links: [], source: "customer_blocked" }
+    const id = keep(ctx, { kind: "customer", order: customer })
+    return { reply: check.text, links: [], source: "customer_preview", action: { id, label: check.label! } }
+  }
+  const abono = parseAbono(m)
+  if (abono) {
+    const check = await checkAbono(ctx, abono)
+    if (check.options?.length) return { reply: check.text, links: [], source: "abono_ambiguous", suggestions: check.options.map((n) => `Registra un abono de ${abono.amount} de ${n.toLowerCase()}`) }
+    if (!check.ok || !check.customerId) return { reply: check.text, links: [], source: "abono_blocked", kpis: check.kpis }
+    const id = keep(ctx, { kind: "abono", customerId: check.customerId, order: abono })
+    return { reply: check.text, links: [], source: "abono_preview", kpis: check.kpis, action: { id, label: check.label! } }
+  }
+  const loss = parseLoss(m)
+  if (loss) {
+    const check = await checkLoss(ctx, loss)
+    if (check.options?.length) return { reply: check.text, links: [], source: "loss_ambiguous", suggestions: check.options.map((n) => `Registra ${loss.quantity} ${n.toLowerCase()} como ${loss.cause.toLowerCase()}`) }
+    if (!check.ok || !check.productId) return { reply: check.text, links: [], source: "loss_blocked", kpis: check.kpis }
+    const id = keep(ctx, { kind: "loss", productId: check.productId, unitId: check.unitId!, order: loss })
+    return { reply: check.text, links: [], source: "loss_preview", kpis: check.kpis, action: { id, label: check.label! } }
+  }
   // Subir o bajar precios de una marca (antes que «modificar», que confundiría «sube 5 …» con un producto).
   const bulk = parseBulk(m)
   if (bulk) {
@@ -272,6 +335,29 @@ export async function runAction(ctx: TenantContext, id: string): Promise<ActionR
     const lines = [`✅ Stock ajustado en **${result.applied}** producto(s)/almacén. Cada ajuste quedó en el kardex.`]
     if (result.failed.length) lines.push("", `No se pudieron ajustar (${result.failed.length}):`, ...result.failed.slice(0, 8).map((f) => `- ${f}`))
     return { reply: lines.join("\n"), links: [{ label: "Almacenes", href: "/inventario/almacenes" }], source: "stock_sheet_applied" }
+  }
+  if (entry.kind === "requirement") {
+    await applyRequirement(ctx, entry.lines)
+    await audit("requirement.save", "PurchaseRequirement", `Requerimiento con ${entry.lines.length} producto(s)`)
+    return { reply: `✅ Listo, el requerimiento quedó con **${entry.lines.length}** producto(s). Revísalo y ajusta cantidades en Compras → Requerimiento.`, links: [{ label: "Ver requerimiento", href: "/compras/requerimiento" }], source: "requirement_applied" }
+  }
+  if (entry.kind === "cash") {
+    await addMovement(ctx, { type: entry.order.type, amount: entry.order.amount.toFixed(2), reason: entry.order.reason })
+    return { reply: `✅ Registré el movimiento de caja: **S/ ${entry.order.amount.toFixed(2)}** · ${entry.order.reason}.`, links: [{ label: "Caja", href: "/ventas" }], source: "cash_applied" }
+  }
+  if (entry.kind === "loss") {
+    await applyLoss(ctx, entry.productId, entry.unitId, entry.order)
+    return { reply: `✅ Registré la merma: **${entry.order.quantity}** · ${entry.order.cause}. El stock ya bajó y quedó en el kardex.`, links: [{ label: "Mermas y pérdidas", href: "/inventario/conteo?v=mermas" }], source: "loss_applied" }
+  }
+  if (entry.kind === "customer") {
+    const id = await applyCustomer(ctx, entry.order)
+    await audit("customer.create", "Customer", entry.order.name, id)
+    return { reply: `✅ Registré a **${entry.order.name}** como cliente.`, links: [{ label: "Clientes", href: "/clientes" }], source: "customer_applied" }
+  }
+  if (entry.kind === "abono") {
+    await applyAbono(ctx, entry.customerId, entry.order)
+    const c = await prisma.customer.findUnique({ where: { id: entry.customerId }, select: { name: true, balance: true } })
+    return { reply: `✅ Registré el abono de **S/ ${entry.order.amount.toFixed(2)}** de ${c?.name}. Ahora debe **S/ ${((c?.balance ?? 0) / 100).toFixed(2)}**.`, links: [{ label: "Clientes", href: "/clientes" }], source: "abono_applied" }
   }
   if (entry.kind === "product_toggle") {
     const name = await applyToggle(ctx, entry.productId, entry.active)
