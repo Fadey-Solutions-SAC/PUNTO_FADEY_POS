@@ -15,6 +15,7 @@ import { prisma } from "@/lib/db"
 import { templateRequest, textAction, type PixAction } from "@/lib/pix/actions"
 import { expertTopic, growthPlan, metrics, productInsight, topicScore } from "@/lib/pix/advisor"
 import { clearMisses, missesReport, pixAlerts, wantsClearMisses, wantsMisses } from "@/lib/pix/proactive"
+import { findHelp, helpKind, helpText, SCREEN } from "@/lib/pix/knowledge"
 
 export const ASSISTANT_NAME = "PIX"
 
@@ -327,6 +328,24 @@ function wantsInsight(m: string) {
   return /hablame|cuentame|analiza|analisis|ficha|todo (sobre|del|de)|que sabes|investiga|(busca|informacion|info|datos) (en|de) (la red|internet|la web)|informacion (completa|del producto)|como (va|le va|esta yendo|se vende|vendo) (el|la|los|las|mi)|que opinas|que me recomiendas con|experto en/.test(m)
 }
 
+/** Ayuda sobre el sistema: la ficha de la función exacta (botón, ventana u opción) o, si no, la guía del módulo. */
+function helpReply(ctx: TenantContext, text: string, strict: boolean): PixReply | null {
+  const hit = findHelp(ctx, text)
+  const guide = findGuide(ctx, text)
+  if (hit && (!strict || hit.score >= 14)) {
+    const f = hit.feature
+    if (!hit.allowed) {
+      return { reply: `**${f.title}** — ${f.what}${NL}${NL}Tu usuario (${ROLE_LABEL[ctx.role]}) no tiene permiso para usarla. Si la necesitas, pídeselo al dueño o al administrador en Configuración → Usuarios y permisos.`, links: [], suggestions: [], source: `help_denied:${f.id}` }
+    }
+    return { reply: helpText(f, helpKind(text)), links: [{ label: `Ir a ${SCREEN[f.href] ?? f.title}`, href: f.href }], suggestions: [], source: `help:${f.id}` }
+  }
+  if (guide && !strict) {
+    if (!guide.allowed) return { reply: `Ese módulo (${guide.guide.title}) no está habilitado para tu usuario (${ROLE_LABEL[ctx.role]}). Pídeselo al dueño o al administrador si lo necesitas.`, links: [], suggestions: [], source: `guide_denied:${guide.guide.id}` }
+    return { reply: guideText(guide.guide), links: [{ label: `Abrir ${guide.guide.title}`, href: guide.guide.href }], suggestions: [], source: `guide:${guide.guide.id}` }
+  }
+  return null
+}
+
 function isGreeting(m: string) {
   return /^(hola|holi|holaa+|buenas|buenos dias|buenas tardes|buenas noches|hey|saludos|que tal)( pix)?( [a-z]+)?$/.test(m)
 }
@@ -336,7 +355,9 @@ function wantsHelp(m: string) {
 }
 
 function isHowTo(m: string) {
-  return /para que (sirve|es|se usa)|que (es|hace) (el |la |los |las )?(modulo|seccion|pantalla|opcion) |como (se (hace|registra|usa|crea|agrega|cambia|abre|cierra|anula|emite|imprime|cobra|pone|sube|descarga|configura|ajusta|transfiere|mueve|vincula|ve)\b|(puedo|hago|registro|creo|agrego|cambio|abro|cierro|anulo|devuelvo|emito|imprimo|cobro|pongo|subo|descargo|hacer|registrar|crear|agregar|cambiar|abrir|cerrar|anular|devolver|emitir|imprimir|cobrar|poner|subir|descargar|usar|configurar|ajustar|transferir|mover|vincular|doy|dar|activo|activar|elimino|eliminar|borro|borrar|veo|ver)\b)|donde (se |puedo |esta |encuentro |veo )|pasos para|explica(me)? (el|la|como)|ensena(me)?/.test(m)
+  // «¿Cómo va el negocio?», «¿cómo está el aceite?» son preguntas de datos, no de uso del sistema.
+  if (/^(?:y )?como (va|van|vamos|me fue|nos fue|le fue|esta|estan|estamos|anda|andan|ando)\b/.test(m)) return false
+  return /^(?:y )?(?:como|donde|en donde|para que|que pasa si|que pasa cuando|que hago (?:si|para|cuando|con)|que significa|que hace|que hacen|se puede|puedo)\b|para que (sirve|sirven|es|se usa)|que (es|hace) (el |la |los |las )?(modulo|seccion|pantalla|opcion|boton) |\bdonde (se |puedo |esta |estan |encuentro |veo |queda |hay )|en que (parte|menu|pantalla|modulo)|que hace el boton|pasos para|explica(me)? (el|la|como)|ensena(me)?/.test(m)
 }
 
 function wantsStorePrices(m: string) {
@@ -547,11 +568,12 @@ ${topic?.text ?? ""}`, links: topic?.links ?? [], suggestions: [], source: "grow
 
   // «¿Cómo hago…?» / «¿Para qué sirve…?» va a la guía del módulo antes que a los datos.
   if (isHowTo(m)) {
-    const found = findGuide(ctx, text)
-    if (found) {
-      if (!found.allowed) return { reply: `Ese módulo (${found.guide.title}) no está habilitado para tu usuario (${ROLE_LABEL[ctx.role]}). Pídeselo al dueño o al administrador si lo necesitas.`, links: [], suggestions: [], source: `guide_denied:${found.guide.id}` }
-      return { reply: guideText(found.guide), links: [{ label: `Abrir ${found.guide.title}`, href: found.guide.href }], suggestions: [], source: `guide:${found.guide.id}` }
-    }
+    const help = helpReply(ctx, text, false)
+    if (help) return help
+  } else if (!detectIntent(m) && /^(?:y )?(?:que|para que) (?:es|son|hace|hacen|significa|sirve|sirven)\b|\bque (?:hace|significa) (?:el|la|los|las)? ?(?:boton|opcion)/.test(m)) {
+    // «¿Qué es el kardex?», «¿qué hace el botón Poner a cuenta?» (solo si coincide fuerte con una función).
+    const help = helpReply(ctx, text, true)
+    if (help) return help
   }
 
   // Seguimiento: «¿y ayer?», «y la semana pasada», «¿y en octubre?» repite la última consulta con otra fecha.
@@ -604,12 +626,9 @@ ${topic?.text ?? ""}`, links: topic?.links ?? [], suggestions: [], source: "grow
     if (r) return { reply: r.text, links: r.links, kpis: r.kpis, suggestions: [], source: `expert:${topic.topic.id}` }
   }
 
-  // Sin intención clara: guía del módulo si la menciona, o un producto del catálogo.
-  const found = findGuide(ctx, text)
-  if (found) {
-    if (!found.allowed) return { reply: `Ese módulo (${found.guide.title}) no está habilitado para tu usuario. Pídeselo al dueño o al administrador si lo necesitas.`, links: [], suggestions: [], source: `guide_denied:${found.guide.id}` }
-    return { reply: guideText(found.guide), links: [{ label: `Abrir ${found.guide.title}`, href: found.guide.href }], suggestions: [], source: `guide:${found.guide.id}` }
-  }
+  // Sin intención clara: la función o el módulo del sistema que mencione, o un producto del catálogo.
+  const help = helpReply(ctx, text, false)
+  if (help) return help
   const terms = searchTerms(text)
   if (terms.length && terms.length <= 4) {
     const { products, corrected } = await data.searchProductsTolerant(ctx, terms)

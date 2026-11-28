@@ -51,7 +51,7 @@ export const GUIDES: Guide[] = [
       "Pulsa Cobrar, elige el método de pago (efectivo, tarjeta, transferencia…) y el comprobante.",
       "Para fiar: «Poner a cuenta» con el nombre o un cliente registrado; se cobra luego en Cuentas pendientes.",
     ],
-    tips: ["El cajero trabaja en su caja asignada; el dueño y el administrador pueden entrar a cualquiera.", "Las ventas en espera guardan un carrito para seguir después."],
+    tips: ["El cajero trabaja en su caja asignada; el dueño y el administrador pueden entrar a cualquiera.", "«Poner a cuenta» por nombre también sirve para dejar una venta en espera y cobrarla después."],
   },
   {
     id: "cierre",
@@ -121,7 +121,7 @@ export const GUIDES: Guide[] = [
       "Mover mercadería entre almacenes (transferencias) y ajustar cantidades en una ventana.",
       "Plantilla Excel de stock: descargar, cambiar cantidades (columna amarilla por almacén) y subir; queda el ajuste en el kardex.",
     ],
-    steps: ["Elige el almacén en los cuadros de arriba.", "Usa Mover o Ajustar en el producto, o el botón Transferencias.", "Las transferencias descuentan al enviar y suman al recibir."],
+    steps: ["Elige el almacén en los cuadros de arriba.", "Usa «Mover a almacén» o «Ajustar» en el producto.", "Mover a almacén se envía y se recibe al instante; todo queda en el kardex."],
   },
   {
     id: "inventario",
