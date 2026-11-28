@@ -3,26 +3,29 @@
  * y espera que el usuario pulse «Aplicar». Usan las mismas funciones (y permisos) que las pantallas:
  * - Plantilla de productos (Productos y marcas) → `readProductSheet` / `applyProductSheet`.
  * - Plantilla de stock (Almacenes) → `readStockSheet` / `applyStockSheet`.
- * - Precio de venta y stock mínimo de un producto → `saveProduct`.
+ * - Crear o modificar un producto escribiendo → `lib/pix/product-edit` (`saveProduct` y `setStock`).
  */
 import { randomUUID } from "node:crypto"
 import ExcelJS from "exceljs"
-import { getProductForm, saveProduct } from "@/lib/catalog"
 import { prisma } from "@/lib/db"
 import { applyProductSheet, readProductSheet } from "@/lib/product-sheet"
 import { can } from "@/lib/roles"
 import { applyStockSheet, readStockSheet } from "@/lib/stock-sheet"
 import type { TenantContext } from "@/lib/types"
-import { searchProducts, type Link } from "@/lib/pix/data"
-import { fold, money, qtyText, searchTerms } from "@/lib/pix/text"
+import type { Kpi, Link } from "@/lib/pix/data"
+import { applyCreate, applyEdit, barcodeLooksValid, restoreOriginal, checkCreate, checkEdit, describe, MIN_MARGIN, parseCreate, parseEdit, PRICE_JUMP, similarNames, type Fields } from "@/lib/pix/product-edit"
+import { applyBulk, applyToggle, checkBulk, checkToggle, parseBulk, parseToggle, type BulkOrder } from "@/lib/pix/catalog-ops"
+import { fold } from "@/lib/pix/text"
 
 export type PixAction = { id: string; label: string }
 
 type Pending =
   | { kind: "product_sheet"; file: Buffer; fileName: string }
   | { kind: "stock_sheet"; file: Buffer; fileName: string }
-  | { kind: "price"; productId: string; productName: string; cents: number }
-  | { kind: "min_stock"; productId: string; productName: string; qty: string }
+  | { kind: "product_create"; fields: Fields }
+  | { kind: "product_edit"; productId: string; productName: string; fields: Fields }
+  | { kind: "product_toggle"; productId: string; active: boolean }
+  | { kind: "bulk_price"; ids: string[]; order: BulkOrder }
 
 type Entry = Pending & { userId: string; businessId: string; expires: number }
 
@@ -41,7 +44,7 @@ export function isPending(id: string) {
   return Boolean(entry && entry.expires >= Date.now())
 }
 
-export type ActionReply = { reply: string; links: Link[]; source: string; action?: PixAction }
+export type ActionReply = { reply: string; links: Link[]; source: string; action?: PixAction; kpis?: Kpi[]; suggestions?: string[] }
 
 const has = (ctx: TenantContext, permission: Parameters<typeof can>[1]) => can(ctx.role, permission, ctx.grants)
 
@@ -103,20 +106,79 @@ export async function previewFile(ctx: TenantContext, file: Buffer, fileName: st
   const kind = await sheetKind(file)
   if (kind === "product_sheet") {
     if (!has(ctx, "catalogWrite")) return { reply: "Tu usuario no tiene permiso de «Editar catálogo» para cargar la plantilla de productos.", links: [], source: "file_denied" }
-    const read = await readProductSheet(ctx, file)
+    const first = await readProductSheet(ctx, file)
+    // Revisión de PIX antes de ofrecer «Aplicar»: un producto nuevo sin precio de venta no se crea
+    // (quedaría a S/ 0.00); se quita del archivo que se guardará y se informa.
+    const blocked = first.rows.filter((r) => r.kind === "new" && !(Number(r.values.price) > 0))
+    let safeFile = file
+    if (blocked.length) {
+      const book = new ExcelJS.Workbook()
+      await book.xlsx.load(file as unknown as ArrayBuffer)
+      const sheet = book.worksheets[0]
+      for (const row of blocked) {
+        const target = sheet.getRow(row.line)
+        target.eachCell((cell) => (cell.value = null))
+        target.commit()
+      }
+      safeFile = Buffer.from(await book.xlsx.writeBuffer())
+    }
+    const read = blocked.length ? await readProductSheet(ctx, safeFile) : first
+    const units = new Map((await prisma.unit.findMany({ where: { businessId: ctx.businessId }, select: { id: true, symbol: true } })).map((u) => [u.id, u.symbol]))
+    const current = new Map(
+      (await prisma.product.findMany({ where: { businessId: ctx.businessId, id: { in: read.rows.filter((r) => r.id).map((r) => r.id!) } }, select: { id: true, salePrice: true, costPrice: true } })).map((p) => [p.id, p]),
+    )
     const created = read.rows.filter((r) => r.kind === "new")
     const updated = read.rows.filter((r) => r.kind === "update")
-    const lines = [`**Plantilla de productos** «${fileName}» — revisé ${read.total} producto(s).`]
-    if (created.length) lines.push("", `**Nuevos (${created.length}):**`, ...created.slice(0, 10).map((r) => `- ${r.values.name}${r.values.price ? ` · S/ ${Number(r.values.price.replace(",", ".")).toFixed(2)}` : ""}${r.values.brand ? ` · ${r.values.brand}` : ""}`), created.length > 10 ? `…y ${created.length - 10} más.` : "")
-    if (updated.length) lines.push("", `**Con cambios (${updated.length}):**`, ...updated.slice(0, 10).map((r) => `- ${r.name}: ${r.changes.join(" · ")}`), updated.length > 10 ? `…y ${updated.length - 10} más.` : "")
-    if (read.errors.length) lines.push("", `**No se cargarán (${read.errors.length}):**`, ...read.errors.slice(0, 8).map((e) => `- ${e}`), read.errors.length > 8 ? `…y ${read.errors.length - 8} más.` : "")
+    const warnings: string[] = []
+    for (const r of read.rows) {
+      const before = r.id ? current.get(r.id) : undefined
+      const price = r.values.price ? Number(r.values.price) : before ? before.salePrice / 100 : 0
+      const cost = r.values.cost ? Number(r.values.cost) : before ? before.costPrice / 100 : 0
+      if (price > 0 && cost > 0 && price < cost) warnings.push(`${r.values.name}: el precio (S/ ${price.toFixed(2)}) queda **por debajo del costo** (S/ ${cost.toFixed(2)}).`)
+      if (before && r.values.price && before.salePrice > 0) {
+        const ratio = Number(r.values.price) / (before.salePrice / 100)
+        if (Math.abs(ratio - 1) * 100 >= PRICE_JUMP) warnings.push(`${r.values.name}: el precio cambia de S/ ${(before.salePrice / 100).toFixed(2)} a S/ ${Number(r.values.price).toFixed(2)} (${ratio >= 1 ? "+" : "−"}${Math.abs((ratio - 1) * 100).toFixed(0)} %). ¿No es un error de tipeo?`)
+      }
+      if (r.kind === "new" && !r.values.cost) warnings.push(`${r.values.name}: sin precio de compra no podré calcular su ganancia.`)
+      if (price > 0 && cost > 0 && price >= cost && ((price - cost) / price) * 100 < MIN_MARGIN) warnings.push(`${r.values.name}: margen de ${(((price - cost) / price) * 100).toFixed(1)} % (menos de ${MIN_MARGIN} %).`)
+      if (r.values.barcode && !barcodeLooksValid(r.values.barcode)) warnings.push(`${r.values.name}: el código de barras ${r.values.barcode} no pasa la verificación de dígito de control (¿mal copiado?).`)
+      if (r.kind === "new") {
+        const similar = await similarNames(ctx, r.values.name)
+        if (similar.length) warnings.push(`${r.values.name}: se parece a ${similar.join(", ")}. ¿No es el mismo producto?`)
+      }
+    }
+    const lines = [`**Plantilla de productos** «${fileName}» — revisé ${read.total} producto(s) de tu catálogo.`]
+    if (created.length) {
+      lines.push(
+        "",
+        `**Nuevos (${created.length}):**`,
+        ...created.slice(0, 10).map((r) => {
+          const v = r.values
+          const price = Number(v.price)
+          const cost = v.cost ? Number(v.cost) : null
+          const margin = cost != null && price > 0 ? ` · margen ${(((price - cost) / price) * 100).toFixed(0)} %` : ""
+          return `- **${v.name}**${v.brand ? ` (${v.brand})` : ""} · ${units.get(v.unitId) ?? "und"} · venta S/ ${price.toFixed(2)}${cost != null ? ` · costo S/ ${cost.toFixed(2)}` : ""}${margin}${v.stock ? ` · stock inicial ${v.stock}` : ""}${v.tax ? ` · ${v.tax.toLowerCase()}` : ""}`
+        }),
+        created.length > 10 ? `…y ${created.length - 10} más.` : "",
+      )
+    }
+    if (updated.length) lines.push("", `**Con cambios (${updated.length}):**`, ...updated.slice(0, 10).map((r) => `- **${r.name}:** ${r.changes.join(" · ")}`), updated.length > 10 ? `…y ${updated.length - 10} más.` : "")
+    if (warnings.length) lines.push("", `**⚠️ Revisa antes de aplicar (${warnings.length}):**`, ...warnings.slice(0, 10).map((w) => `- ${w}`), warnings.length > 10 ? `…y ${warnings.length - 10} más.` : "")
+    const skipped = [...blocked.map((r) => `Fila ${r.line} (${r.values.name}): no tiene **precio de venta**; no lo creo a S/ 0.00.`), ...read.errors]
+    if (skipped.length) lines.push("", `**❌ No se cargarán (${skipped.length}):**`, ...skipped.slice(0, 10).map((e) => `- ${e}`), skipped.length > 10 ? `…y ${skipped.length - 10} más.` : "")
+    const kpis: Kpi[] = [
+      { label: "Nuevos", value: String(created.length), tone: "blue" },
+      { label: "Con cambios", value: String(updated.length), tone: "gold" },
+      { label: "Avisos", value: String(warnings.length), tone: warnings.length ? "gold" : "green" },
+      { label: "No se cargan", value: String(skipped.length), tone: skipped.length ? "red" : "green" },
+    ]
     if (!read.rows.length) {
       lines.push("", "No hay nada nuevo ni modificado para guardar.")
-      return { reply: lines.filter((l, i, a) => l || a[i - 1]).join("\n"), links: [], source: "product_sheet_preview" }
+      return { reply: lines.filter((l, i, a) => l || a[i - 1]).join("\n"), links: [], source: "product_sheet_preview", kpis }
     }
-    lines.push("", "Pulsa **Aplicar cambios** para guardarlo, o Cancelar.")
-    const id = keep(ctx, { kind, file, fileName })
-    return { reply: lines.filter((l, i, a) => l || a[i - 1]).join("\n"), links: [], source: "product_sheet_preview", action: { id, label: `Aplicar cambios (${read.rows.length})` } }
+    lines.push("", skipped.length ? "Lo marcado con ❌ se queda fuera; corrígelo en el Excel y súbelo otra vez cuando quieras. Pulsa **Aplicar cambios** para guardar el resto." : "Pulsa **Aplicar cambios** para guardarlo, o Cancelar.")
+    const id = keep(ctx, { kind, file: safeFile, fileName })
+    return { reply: lines.filter((l, i, a) => l || a[i - 1]).join("\n"), links: [], source: "product_sheet_preview", kpis, action: { id, label: `Aplicar cambios (${read.rows.length})` } }
   }
   if (!has(ctx, "adjust")) return { reply: "Tu usuario no tiene permiso de «Ajustes de stock» para cargar la plantilla de stock.", links: [], source: "file_denied" }
   const read = await readStockSheet(ctx, file)
@@ -132,53 +194,52 @@ export async function previewFile(ctx: TenantContext, file: Buffer, fileName: st
   return { reply: lines.filter((l, i, a) => l || a[i - 1]).join("\n"), links: [], source: "stock_sheet_preview", action: { id, label: `Aplicar ${read.changes.length} ajuste(s)` } }
 }
 
-/* ───────────── Cambios por texto: precio y stock mínimo ───────────── */
-
-function amount(raw: string) {
-  const value = Number(raw.replace(",", "."))
-  return Number.isFinite(value) && value >= 0 ? value : null
-}
+/* ───────────── Crear y modificar productos escribiendo ───────────── */
 
 export async function textAction(ctx: TenantContext, text: string, m: string): Promise<ActionReply | null> {
-  const price = m.match(/^(?:pix )?(?:cambia|cambiar|pon|poner|sube|subir|baja|bajar|actualiza|actualizar|modifica|modificar|ajusta|ajustar)(?:le)? (?:el )?precio(?: de venta)? (?:de |del |de la |a )?(.+?) (?:a|en|por) (?:s\/ ?)?(\d+(?:[.,]\d{1,2})?)(?: soles)?$/)
-  const min = m.match(/^(?:pix )?(?:cambia|cambiar|pon|poner|sube|subir|baja|bajar|actualiza|actualizar|modifica|modificar|ajusta|ajustar)(?:le)? (?:el )?(?:stock )?minimo (?:de |del |de la |a )?(.+?) (?:a|en) (\d+(?:[.,]\d{1,3})?)(?: \w+)?$/)
-  if (!price && !min) return null
-  const isPrice = Boolean(price)
-  const [, what, raw] = (price ?? min)!
-  const value = amount(raw)
-  if (value == null) return null
-  if (isPrice && !(has(ctx, "priceWrite") && has(ctx, "catalogWrite"))) return { reply: "Tu usuario no tiene permiso de «Modificar precios».", links: [], source: "price_denied" }
-  if (!isPrice && !has(ctx, "catalogWrite")) return { reply: "Tu usuario no tiene permiso de «Editar catálogo» para cambiar el stock mínimo.", links: [], source: "min_denied" }
-  const terms = searchTerms(what)
-  const products = terms.length ? await searchProducts(ctx, terms) : []
-  if (!products.length) return { reply: `No encontré «${what}» en tu catálogo. Escribe el nombre como aparece en Productos y marcas.`, links: [{ label: "Productos y marcas", href: "/productos" }], source: "action_not_found" }
-  if (products.length > 1) {
-    return {
-      reply: [`Encontré ${products.length} productos con «${what}». ¿Cuál es?`, ...products.slice(0, 8).map((p) => `- ${p.name}${p.brand ? ` (${p.brand.name})` : ""}`), "", `Repite la orden con el nombre completo, por ejemplo «cambia el precio de ${products[0].name.toLowerCase()} a ${raw}».`].join("\n"),
-      links: [],
-      source: "action_ambiguous",
-    }
+  // Subir o bajar precios de una marca (antes que «modificar», que confundiría «sube 5 …» con un producto).
+  const bulk = parseBulk(m)
+  if (bulk) {
+    const check = await checkBulk(ctx, bulk)
+    if (check.options?.length) return { reply: check.text, links: [], source: "bulk_ambiguous", suggestions: check.options.map((b) => `${bulk.up ? "Sube" : "Baja"} ${bulk.mode === "pct" ? `${bulk.amount} %` : `${bulk.amount.toFixed(2)} soles`} los precios de la marca ${b.toLowerCase()}`) }
+    if (!check.ok) return { reply: check.text, links: [], source: "bulk_blocked" }
+    const id = keep(ctx, { kind: "bulk_price", ids: check.ids!, order: bulk })
+    return { reply: check.text, links: [], source: "bulk_preview", kpis: check.kpis, action: { id, label: check.label! } }
   }
-  const product = products[0]
-  if (isPrice) {
-    const cents = Math.round(value * 100)
-    if (cents <= 0) return { reply: "El precio debe ser mayor que cero.", links: [], source: "price_invalid" }
-    const warn = cents < product.costPrice ? `\n⚠️ Queda por debajo del costo (${money(product.costPrice, ctx.currency)}).` : ""
-    const id = keep(ctx, { kind: "price", productId: product.id, productName: product.name, cents })
-    return {
-      reply: `Voy a cambiar el precio de venta de **${product.name}**: ${money(product.salePrice, ctx.currency)} → **${money(cents, ctx.currency)}**.${warn}\n\nPulsa **Aplicar** para guardarlo.`,
-      links: [],
-      source: "price_preview",
-      action: { id, label: "Aplicar nuevo precio" },
-    }
+  const toggle = parseToggle(m)
+  if (toggle) {
+    const check = await checkToggle(ctx, toggle)
+    if (check.options?.length) return { reply: check.text, links: [], source: "toggle_ambiguous", suggestions: check.options.map((n) => `${toggle.active ? "Restaura" : "Anula"} el producto ${n.toLowerCase()}`) }
+    if (!check.ok) return { reply: check.text, links: [], source: "toggle_blocked" }
+    const id = keep(ctx, { kind: "product_toggle", productId: check.ids![0], active: toggle.active })
+    return { reply: check.text, links: [], source: "toggle_preview", action: { id, label: check.label! } }
   }
-  const id = keep(ctx, { kind: "min_stock", productId: product.id, productName: product.name, qty: String(value) })
-  return {
-    reply: `Voy a cambiar el stock mínimo de **${product.name}**: ${qtyText(product.minStock)} → **${String(value).replace(".", ",")} ${product.baseUnit.symbol}**.\n\nPulsa **Aplicar** para guardarlo.`,
-    links: [],
-    source: "min_preview",
-    action: { id, label: "Aplicar stock mínimo" },
+  const draft = parseCreate(m)
+  if (draft) {
+    draft.name = restoreOriginal(text, draft.name)
+    draft.brand = restoreOriginal(text, draft.brand)
   }
+  if (draft) {
+    const check = await checkCreate(ctx, draft)
+    if (!check.ok) return { reply: check.text, links: [], source: "create_blocked", kpis: check.kpis }
+    const id = keep(ctx, { kind: "product_create", fields: draft })
+    return { reply: check.text, links: [], source: "create_preview", kpis: check.kpis, action: { id, label: "Crear producto" } }
+  }
+  const order = parseEdit(m)
+  if (!order) return null
+  order.fields.name = restoreOriginal(text, order.fields.name)
+  order.fields.brand = restoreOriginal(text, order.fields.brand)
+  if (order.fields.name === undefined) delete order.fields.name
+  if (order.fields.brand === undefined) delete order.fields.brand
+  const check = await checkEdit(ctx, order)
+  if (check.options?.length) {
+    // Varias coincidencias: cada opción repite la orden con el nombre exacto.
+    const rest = describe(order.fields)
+    return { reply: check.text, links: [], source: "edit_ambiguous", suggestions: check.options.slice(0, 6).map((name) => (order.fields.name ? `Renombra ${name.toLowerCase()} como ${order.fields.name}` : `Al ${name.toLowerCase()} ponle ${rest}`)) }
+  }
+  if (!check.ok || !check.productId) return { reply: check.text, links: check.errors.includes("no encontrado") ? [{ label: "Productos y marcas", href: "/productos" }] : [], source: "edit_blocked", kpis: check.kpis }
+  const id = keep(ctx, { kind: "product_edit", productId: check.productId, productName: check.productName ?? "", fields: order.fields })
+  return { reply: check.text, links: [], source: "edit_preview", kpis: check.kpis, action: { id, label: "Aplicar cambios" } }
 }
 
 /* ───────────── Aplicar o cancelar ───────────── */
@@ -212,14 +273,30 @@ export async function runAction(ctx: TenantContext, id: string): Promise<ActionR
     if (result.failed.length) lines.push("", `No se pudieron ajustar (${result.failed.length}):`, ...result.failed.slice(0, 8).map((f) => `- ${f}`))
     return { reply: lines.join("\n"), links: [{ label: "Almacenes", href: "/inventario/almacenes" }], source: "stock_sheet_applied" }
   }
-  const { values: current } = await getProductForm(ctx, entry.productId)
-  const base = { ...current, categoryId: current.categoryId || undefined, maxStock: current.maxStock || undefined }
-  if (entry.kind === "price") {
-    await saveProduct(ctx, { ...base, salePrice: (entry.cents / 100).toFixed(2) })
-    await audit("product.price", "Product", `${entry.productName}: precio ${current.salePrice} → ${(entry.cents / 100).toFixed(2)}`, entry.productId)
-    return { reply: `✅ Precio de **${entry.productName}** actualizado a **${money(entry.cents, ctx.currency)}**.`, links: [{ label: "Productos y marcas", href: "/productos" }], source: "price_applied" }
+  if (entry.kind === "product_toggle") {
+    const name = await applyToggle(ctx, entry.productId, entry.active)
+    return { reply: entry.active ? `✅ Restauré **${name}**: ya aparece otra vez en Caja.` : `✅ Anulé **${name}**. Si te equivocaste, dime «restaura el producto ${name.toLowerCase()}».`, links: [{ label: "Productos y marcas", href: "/productos" }], source: entry.active ? "restore_applied" : "void_applied" }
   }
-  await saveProduct(ctx, { ...base, minStock: entry.qty })
-  await audit("product.minStock", "Product", `${entry.productName}: mínimo ${current.minStock} → ${entry.qty}`, entry.productId)
-  return { reply: `✅ Stock mínimo de **${entry.productName}** actualizado a **${entry.qty.replace(".", ",")}**.`, links: [{ label: "Alertas de stock", href: "/inventario/alertas" }], source: "min_applied" }
+  if (entry.kind === "bulk_price") {
+    const result = await applyBulk(ctx, entry.ids, entry.order)
+    const lines = [`✅ Actualicé el precio de **${result.done}** producto(s).`]
+    if (result.failed.length) lines.push("", `No se pudieron cambiar (${result.failed.length}):`, ...result.failed.slice(0, 8).map((f) => `- ${f}`))
+    return { reply: lines.join(String.fromCharCode(10)), links: [{ label: "Productos y marcas", href: "/productos" }], source: "bulk_applied" }
+  }
+  if (entry.kind === "product_create") {
+    await applyCreate(ctx, entry.fields)
+    const name = (entry.fields.name ?? "").toLocaleUpperCase("es-PE")
+    const created = await prisma.product.findFirst({ where: { businessId: ctx.businessId, name }, select: { id: true } })
+    await audit("product.create", "Product", `${name}: ${describe(entry.fields)}`, created?.id)
+    return { reply: `✅ Listo, creé **${name}**${entry.fields.stock ? ` con ${entry.fields.stock} en stock` : ""}. Ya aparece en Caja para venderlo.`, links: created ? [{ label: "Ver producto", href: `/productos/${created.id}` }] : [{ label: "Productos y marcas", href: "/productos" }], source: "create_applied" }
+  }
+  // Se vuelve a validar contra lo que hay ahora en la base (otro usuario pudo cambiar el producto).
+  const again = await checkEdit(ctx, { target: entry.productName, fields: entry.fields })
+  if (!again.ok || again.productId !== entry.productId) {
+    return { reply: `No apliqué el cambio porque el producto cambió desde la vista previa:
+${again.text}`, links: [], source: "edit_stale" }
+  }
+  await applyEdit(ctx, entry.productId, entry.fields)
+  await audit("product.update", "Product", `${entry.productName}: ${describe(entry.fields)}`, entry.productId)
+  return { reply: `✅ Listo, actualicé **${entry.fields.name ? entry.fields.name.toLocaleUpperCase("es-PE") : entry.productName}**: ${describe(entry.fields)}.`, links: [{ label: "Ver producto", href: `/productos/${entry.productId}` }], source: "edit_applied" }
 }

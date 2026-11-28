@@ -63,7 +63,7 @@ export function suggestionsFor(ctx: TenantContext): string[] {
   if (has(ctx, "purchases") || data.canReports(ctx)) out.push("¿Qué debo comprar?")
   if (has(ctx, "customers")) out.push("¿Quién me debe?")
   if (has(ctx, "purchases")) out.push("¿Cuánto debo a proveedores?")
-  if (has(ctx, "catalogWrite")) out.push("Dame la plantilla de productos")
+  if (has(ctx, "catalogWrite")) out.push("Dame la plantilla de productos", "¿Cómo creo un producto contigo?")
   if (has(ctx, "adjust")) out.push("Dame la plantilla de stock")
   if (data.canReports(ctx)) out.splice(1, 0, "¿Cómo hago crecer mi negocio?")
   out.push("Análisis del producto más vendido", "Ideas de promociones para vender más")
@@ -346,7 +346,7 @@ function wantsCalendar(m: string) {
 }
 
 function wantsProductData(m: string) {
-  return /\bprecio|\bcuesta|\bcuestan|\bvale\b|\bvalen\b|a como (esta|estan|es|son)|\bstock\b|cuant[oa]s? (hay|quedan?|tengo|tenemos)|\bhay\b|quedan?\b|existencia|tenemos|\bcodigo\b|informacion (de|del)|datos (de|del)|que es el producto/.test(m)
+  return /\bprecio|\bcuesta|\bcuestan|\bvale\b|\bvalen\b|a como (esta|estan|es|son)|\bstock\b|cuant[oa]s? (hay|quedan?|tengo|tenemos)|\bhay\b|quedan?\b|existencia|tenemos|tienes |\bcodigo\b|informacion (de|del)|datos (de|del)|que es el producto/.test(m)
 }
 
 const BARCODE = /\b(\d{8}|\d{12,14})\b/
@@ -362,9 +362,34 @@ export async function answer(ctx: TenantContext, message: string): Promise<PixRe
 
   // Cambios en el sistema (siempre con confirmación) y entrega de plantillas.
   const change = await textAction(ctx, text, foldKeepNumbers(text))
-  if (change) return { ...change, suggestions: [] }
+  if (change) return { ...change, suggestions: change.suggestions ?? [] }
   const template = templateRequest(ctx, m)
   if (template) return { ...template, suggestions: [] }
+  if (/como (creo|crear|agrego|agregar|registro|registrar|modifico|modificar|cambio|cambiar|edito|editar) (un |una |los |mis |el )?productos?( nuevos?)? (contigo|con pix|por (el )?chat|escribiendo|aqui)/.test(m) || /^(que cambios puedes hacer|puedes (crear|modificar|cambiar) productos)/.test(m)) {
+    const lines = [
+      "¡Claro! Escríbeme la orden como se la dirías a un ayudante y te muestro una vista previa. **Nada se guarda hasta que pulses el botón.** 👇",
+      "",
+      "**Crear un producto**",
+      "- «Crea el producto galleta soda field, marca field, precio 1.50, costo 1.00, stock 20, mínimo 5»",
+      "- «Agrega producto gaseosa 500 ml precio 2.50 por mayor 2.20 costo 1.80 caja x12 a 27 código 7751234567890»",
+      "- «Registra azúcar rubia por kilo precio 4.20 costo 3.60 saco de 50 a 175»",
+      "- Entiendo: precio (obligatorio), costo, precio por mayor, marca, unidad (und, kg, g, L, ml), stock inicial, mínimo y máximo, código de barras, impuesto (exonerado por defecto) y presentaciones (caja x12, paquete de 6, docena, saco de 50…) con su precio.",
+      "",
+      "**Modificar un producto**",
+      "- «Al arroz ponle precio 3.50, por mayor 3.20 y costo 2.80» · «Pon el stock máximo de arroz en 500»",
+      "- «Cambia la marca de aceite a primor» · «Renombra arroz como arroz extra» · «Cambia el impuesto de aceite a gravado»",
+      "- «Pon el stock de cebolla en 40» o «… en 40 en el almacén secundario» (ajuste en el kardex)",
+      "- «Agrega al aceite la caja x12 a 60» · «Agrega el código 7751234567890 al aceite»",
+      "- «Anula el producto galleta x» · «Restaura el producto galleta x»",
+      "",
+      "**Muchos a la vez**",
+      "- «Sube 5 % los precios de la marca gloria» · «Baja 0.20 soles a todo lo de la marca field» (por % se redondea a 10 céntimos)",
+      "- O pídeme «dame la plantilla de productos», llénala en Excel y súbela con el clip 📎.",
+      "",
+      "**Antes de aplicar reviso:** nombres y códigos repetidos (y nombres casi iguales), que la unidad y el almacén existan, el dígito de control del código de barras, precios bajo el costo, margen menor a 10 %, por mayor más caro que el normal, presentaciones más caras que las unidades sueltas, saltos de precio de 40 % o más y tus permisos. Si el producto cambió desde la vista previa, no aplico nada.",
+    ]
+    return { reply: lines.join(NL), links: [{ label: "Productos y marcas", href: "/productos" }], suggestions: [], source: "edit_help" }
+  }
 
   // Respuesta a «¿de qué producto busco el precio?»: el siguiente mensaje es el producto.
   const lastAsk = LAST_INTENT.get(ctx.userId)
@@ -432,7 +457,7 @@ ${topic?.text ?? ""}`, links: topic?.links ?? [], suggestions: [], source: "grow
         "- **Datos del negocio:** " + [data.canReports(ctx) || has(ctx, "sell") ? "ventas" : "", "productos más vendidos", "stock y alertas", "vencimientos", has(ctx, "cash") ? "caja" : "", has(ctx, "purchases") ? "compras y proveedores" : "", has(ctx, "customers") ? "clientes y deudas" : "", data.canReports(ctx) ? "márgenes, marcas, horas punta, valor del inventario" : ""].filter(Boolean).join(", ") + ".",
         "- **Guías:** para qué sirve y cómo se usa cada módulo que tienes: " + modules.join(", ") + ".",
         "- **Afuera:** precios de referencia en Plaza Vea, Wong y Metro; datos de un producto por código de barras (Open Food Facts); feriados y fechas comerciales.",
-        "- **Cambios con tu confirmación:** te entrego la plantilla de productos o de stock y, cuando la subes con el clip 📎, te muestro qué cambia y lo aplico al pulsar Aplicar; también «cambia el precio de arroz a 3.50» o «pon el stock mínimo de cebolla en 20».",
+        "- **Cambios con tu confirmación (nada se guarda hasta que pulsas Aplicar):** crear productos escribiendo («crea el producto galleta soda marca field precio 1.50 costo 1 stock 20»), modificarlos («al arroz ponle precio 3.50 y costo 2.80», «cambia la marca de aceite a primor», «pon el stock de cebolla en 40», «renombra X como Y», «agrega el código 775… al aceite») o cargar muchos a la vez con la plantilla de productos o de stock (súbela con el clip 📎). Antes de aplicar reviso nombres y códigos repetidos, precios bajo el costo y cambios de precio sospechosos.",
         "- **Consultor de negocios:** «¿cómo hago crecer mi negocio?» (diagnóstico con tus números y plan 30-60-90), «análisis del arroz» (ficha del producto con tus ventas, el mercado e información de la red) y consejos de experto sobre precios, surtido, exhibición, promociones, fidelización, inventario, proveedores, flujo de caja, mermas, marketing, delivery, formalización y expansión.",
         "- **Memoria:** «recuerda que…», «mi meta diaria es S/ 1500», «¿qué recuerdas?».",
         "",
@@ -518,10 +543,12 @@ ${topic?.text ?? ""}`, links: topic?.links ?? [], suggestions: [], source: "grow
   if ((!intent || intent === "sales") && wantsProductData(m)) {
     const terms = searchTerms(text, ["cuantos", "cuantas", "hay", "quedan", "queda", "tenemos", "tengo", "esta", "estan", "como"])
     if (terms.length) {
-      const products = await data.searchProducts(ctx, terms)
+      const { products, corrected } = await data.searchProductsTolerant(ctx, terms)
       if (products.length) {
-        const focus = /precio|cuesta|cuestan|vale|valen|a como/.test(m) && !/stock|hay|quedan?|cuant/.test(m) ? "price" : /stock|hay|quedan?|cuant|existencia/.test(m) && !/precio/.test(m) ? "stock" : "both"
-        return reply(await data.productInfo(ctx, products, focus), "product")
+        const asksPrice = /precio|cuesta|cuestan|vale|valen|a como/.test(m)
+        const asksStock = /stock|\bhay\b|quedan?|cuant[oa]s\b|existencia|tienes|tenemos/.test(m)
+        const focus = asksPrice && !asksStock ? "price" : asksStock && !asksPrice ? "stock" : "both"
+        return reply(await data.productInfo(ctx, products, focus, { question: text, corrected }), "product")
       }
       if (!intent) {
         return { reply: `No encontré «${terms.join(" ")}» en tu catálogo. Si es un producto nuevo, puedo buscar su precio de referencia: escribe «precio de ${terms.join(" ")} en supermercados».`, links: [{ label: "Productos y marcas", href: "/productos" }], suggestions: [], source: "product_not_found" }
@@ -562,8 +589,8 @@ ${topic?.text ?? ""}`, links: topic?.links ?? [], suggestions: [], source: "grow
   }
   const terms = searchTerms(text)
   if (terms.length && terms.length <= 4) {
-    const products = await data.searchProducts(ctx, terms)
-    if (products.length && products.length <= 3) return reply(await data.productInfo(ctx, products, "both"), "product")
+    const { products, corrected } = await data.searchProductsTolerant(ctx, terms)
+    if (products.length && products.length <= 3) return reply(await data.productInfo(ctx, products, "both", { question: text, corrected }), "product")
   }
   return {
     reply: "Uy, no te entendí bien 😅. Puedo ayudarte con tus ventas, stock, vencimientos, caja, compras y clientes; darte consejos para hacer crecer tu negocio; explicarte cualquier módulo («¿cómo registro una compra?») o buscar precios del mercado. Prueba con una de estas opciones o pregúntame de otra forma:",

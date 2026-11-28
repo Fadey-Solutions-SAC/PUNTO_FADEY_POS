@@ -249,7 +249,49 @@ function stockLines(product: FoundProduct) {
   return { total, text: `${qtyText(total)} ${product.baseUnit.symbol}${per}` }
 }
 
-export async function productInfo(ctx: TenantContext, products: FoundProduct[], focus: "price" | "stock" | "both"): Promise<ToolResult> {
+/** Distancia de edición entre dos palabras (para entender «aseite» como «aceite»). */
+function distance(a: string, b: string) {
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0]
+    prev[0] = i
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = prev[j]
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1))
+      diag = tmp
+    }
+  }
+  return prev[b.length]
+}
+
+/**
+ * Como `searchProducts`, pero si no encuentra nada prueba con errores de tipeo
+ * (una letra de diferencia en palabras cortas, dos en las largas) y dice qué entendió.
+ */
+export async function searchProductsTolerant(ctx: TenantContext, terms: string[]) {
+  const direct = await searchProducts(ctx, terms)
+  if (direct.length || !terms.length) return { products: direct, corrected: null as string | null }
+  const names = await prisma.product.findMany({ where: { businessId: ctx.businessId, isActive: true }, select: { name: true, brand: { select: { name: true } } } })
+  const vocab = new Set<string>()
+  for (const n of names) for (const w of fold(`${n.name} ${n.brand?.name ?? ""}`).split(" ")) if (w.length >= 3) vocab.add(w)
+  const fixed = terms.map((t) => {
+    const word = fold(t)
+    if (vocab.has(word) || word.length < 4) return word
+    const limit = word.length <= 6 ? 1 : 2
+    let best: { w: string; d: number } | null = null
+    for (const v of vocab) {
+      if (Math.abs(v.length - word.length) > limit) continue
+      const d = distance(word, v)
+      if (d <= limit && (!best || d < best.d)) best = { w: v, d }
+    }
+    return best?.w ?? word
+  })
+  if (fixed.join(" ") === terms.map(fold).join(" ")) return { products: [], corrected: null }
+  const retry = await searchProducts(ctx, fixed)
+  return { products: retry, corrected: retry.length ? fixed.join(" ") : null }
+}
+
+export async function productInfo(ctx: TenantContext, products: FoundProduct[], focus: "price" | "stock" | "both", opts: { question?: string; corrected?: string | null } = {}): Promise<ToolResult> {
   const showCost = canSeeCost(ctx)
   if (products.length > 3) {
     const list = products.map((p) => {
@@ -281,7 +323,20 @@ export async function productInfo(ctx: TenantContext, products: FoundProduct[], 
     }
     return lines.join("\n")
   })
-  return { text: blocks.join("\n\n"), links: [{ label: "Productos y marcas", href: "/productos" }, { label: "Almacenes", href: "/inventario/almacenes" }] }
+  // Respuesta directa primero («¿hay aceite?» → «Sí, te quedan…»; «¿cuánto cuesta…?» → el precio).
+  const lead: string[] = []
+  if (opts.corrected) lead.push(`_(Entendí «${opts.corrected}».)_`)
+  const q = fold(opts.question ?? "")
+  const main = products.length === 1 ? products[0] : products.find((p) => ` ${q} `.includes(` ${fold(p.name)} `))
+  if (main) {
+    const p = main
+    const stock = stockLines(p)
+    if (focus === "price") lead.push(`**${p.name}** cuesta **${money(p.salePrice, ctx.currency)}**${p.wholesalePrice ? ` (por mayor ${money(p.wholesalePrice, ctx.currency)})` : ""}.`)
+    else if (focus === "stock" && /^(?:y )?(?:aun |todavia )?(?:hay|tienes|tenemos|tengo|te queda|me queda|queda|quedan)\b/.test(q)) {
+      lead.push(stock.total > 0 ? `Sí, te quedan **${stock.text}** de ${p.name}.` : `No, **${p.name}** está agotado. Pídeme «¿qué debo comprar?» para reponer.`)
+    } else if (focus === "stock") lead.push(`De **${p.name}** tienes **${stock.text}**.`)
+  }
+  return { text: [...(lead.length ? [lead.join(" "), ""] : []), blocks.join("\n\n")].join("\n"), links: [{ label: "Productos y marcas", href: "/productos" }, { label: "Almacenes", href: "/inventario/almacenes" }] }
 }
 
 /** Agotados y bajo mínimo en todos los almacenes activos (sumados) y en el actual. */

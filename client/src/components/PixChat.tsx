@@ -304,7 +304,7 @@ export function PixChat({ open, onClose }: { open: boolean; onClose: () => void 
                 </p>
               </div>
               <p className="mt-2.5 leading-relaxed">
-                Miro tus ventas, stock, caja, compras y clientes, y te digo qué mejorar como un consultor de negocios. También busco en la red precios del mercado e información de tus productos, te explico cada módulo y hago cambios con tu confirmación (plantillas con el clip 📎, precios, stock mínimo).
+                Miro tus ventas, stock, caja, compras y clientes, y te digo qué mejorar como un consultor de negocios. También busco en la red precios del mercado e información de tus productos, te explico cada módulo y creo o modifico productos con tu confirmación: escríbeme «crea el producto … precio …» o sube la plantilla con el clip 📎.
               </p>
             </div>
           ) : null}

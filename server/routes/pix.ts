@@ -64,7 +64,7 @@ export function registerPixRoutes(app: Express) {
       } catch (error) {
         result = { reply: `No pude usar ese archivo: ${errorMessage(error)}`, links: [], source: "file_error" }
       }
-      const id = await saveMessage(ctx, "assistant", result.reply, { links: result.links, source: result.source, action: result.action })
+      const id = await saveMessage(ctx, "assistant", result.reply, { links: result.links, source: result.source, action: result.action, kpis: "kpis" in result ? result.kpis : undefined })
       res.json({ ...result, suggestions: [], id })
     } catch (error) {
       res.status(400).json({ error: errorMessage(error) })
