@@ -29,6 +29,8 @@ export type PixReply = {
   action?: PixAction
   /** Tarjetas de indicadores que el chat muestra arriba del texto. */
   kpis?: Kpi[]
+  /** Fotos para revisar (por ejemplo, las de referencia de los productos). */
+  gallery?: { id: string; src: string; label: string; sub: string }[]
 }
 
 /* ───────────── Límite de mensajes y contexto de la conversación ───────────── */
@@ -65,7 +67,7 @@ export function suggestionsFor(ctx: TenantContext): string[] {
   if (has(ctx, "purchases") || data.canReports(ctx)) out.push("¿Qué debo comprar?")
   if (has(ctx, "customers")) out.push("¿Quién me debe?")
   if (has(ctx, "purchases")) out.push("¿Cuánto debo a proveedores?")
-  if (has(ctx, "catalogWrite")) out.push("Dame la plantilla de productos", "¿Cómo creo un producto contigo?")
+  if (has(ctx, "catalogWrite")) out.push("Verifica mis productos", "Pon fotos a los productos que no tienen", "Dame la plantilla de productos", "¿Cómo creo un producto contigo?")
   if (has(ctx, "adjust")) out.push("Dame la plantilla de stock")
   if (data.canReports(ctx)) out.splice(1, 0, "¿Cómo hago crecer mi negocio?")
   out.push("Análisis del producto más vendido", "Ideas de promociones para vender más")

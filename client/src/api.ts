@@ -1826,19 +1826,20 @@ export function cancelPurchaseRequirement() {
 export type PixLink = { label: string; href: string; download?: boolean }
 export type PixAction = { id: string; label: string }
 export type PixKpi = { label: string; value: string; hint?: string; tone?: "blue" | "gold" | "green" | "red" | "slate"; trend?: "up" | "down" }
-export type PixMessage = { id: string; role: "user" | "assistant"; content: string; links?: PixLink[]; action?: PixAction; kpis?: PixKpi[]; createdAt?: string }
-export type PixAnswer = { id: string; reply: string; links: PixLink[]; suggestions: string[]; source: string; action?: PixAction; kpis?: PixKpi[] }
+export type PixPhoto = { id: string; src: string; label: string; sub: string }
+export type PixMessage = { id: string; role: "user" | "assistant"; content: string; links?: PixLink[]; action?: PixAction; kpis?: PixKpi[]; gallery?: PixPhoto[]; createdAt?: string }
+export type PixAnswer = { id: string; reply: string; links: PixLink[]; suggestions: string[]; source: string; action?: PixAction; kpis?: PixKpi[]; gallery?: PixPhoto[] }
 
 export async function getPix() {
   const data = await request<{
     name: string
     suggestions: string[]
-    messages: { id: string; role: "user" | "assistant"; content: string; sources: { links?: PixLink[]; action?: PixAction; kpis?: PixKpi[] } | null; createdAt: string }[]
+    messages: { id: string; role: "user" | "assistant"; content: string; sources: { links?: PixLink[]; action?: PixAction; kpis?: PixKpi[]; gallery?: PixPhoto[] } | null; createdAt: string }[]
   }>("/api/pix")
   return {
     name: data.name,
     suggestions: data.suggestions,
-    messages: data.messages.map((m): PixMessage => ({ id: m.id, role: m.role, content: m.content, links: m.sources?.links ?? [], action: m.sources?.action, kpis: m.sources?.kpis, createdAt: m.createdAt })),
+    messages: data.messages.map((m): PixMessage => ({ id: m.id, role: m.role, content: m.content, links: m.sources?.links ?? [], action: m.sources?.action, kpis: m.sources?.kpis, gallery: m.sources?.gallery, createdAt: m.createdAt })),
   }
 }
 
@@ -1867,8 +1868,8 @@ export async function sendPixFile(file: File) {
   return data
 }
 
-export function runPixAction(id: string, cancel = false) {
-  return request<PixAnswer>(`/api/pix/action/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ cancel }) })
+export function runPixAction(id: string, cancel = false, exclude: string[] = []) {
+  return request<PixAnswer>(`/api/pix/action/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ cancel, exclude }) })
 }
 
 /** Cuántas alertas tiene PIX para este usuario (para el contador del botón). */

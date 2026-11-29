@@ -71,7 +71,7 @@ export function registerPixRoutes(app: Express) {
         console.error("[pix]", errorMessage(error))
         result = { reply: "Tuve un problema al consultar eso. Intenta de nuevo o pregunta de otra forma.", links: [], suggestions: [], source: "error" }
       }
-      const id = await saveMessage(ctx, "assistant", result.reply, { links: result.links, source: result.source, action: result.action, kpis: "kpis" in result ? result.kpis : undefined })
+      const id = await saveMessage(ctx, "assistant", result.reply, { links: result.links, source: result.source, action: result.action, kpis: "kpis" in result ? result.kpis : undefined, gallery: "gallery" in result ? result.gallery : undefined })
       // Lo que PIX no supo responder se guarda para revisarlo y enseñárselo después.
       if (result.source === "fallback" || result.source === "product_not_found") recordMiss(ctx, message).catch(() => undefined)
       pruneHistory(ctx).catch(() => undefined)
@@ -109,7 +109,8 @@ export function registerPixRoutes(app: Express) {
       await saveMessage(ctx, "user", cancel ? "Cancelar" : "Aplicar cambios")
       let result
       try {
-        result = cancel ? cancelAction(ctx, req.params.id) : await runAction(ctx, req.params.id)
+        const exclude = Array.isArray(req.body?.exclude) ? (req.body.exclude as unknown[]).map(String).slice(0, 500) : []
+        result = cancel ? cancelAction(ctx, req.params.id) : await runAction(ctx, req.params.id, { exclude })
       } catch (error) {
         result = { reply: `No se pudo aplicar: ${errorMessage(error)}`, links: [], source: "action_error" }
       }

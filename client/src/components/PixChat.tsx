@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router-dom"
 import { ArrowRight, Check, Download, Eraser, Paperclip, SendHorizontal, TrendingDown, TrendingUp, X } from "lucide-react"
-import { askPix, clearPix, downloadStockSheet, getPix, isOfflineError, runPixAction, sendPixFile, type PixAnswer, type PixKpi, type PixLink, type PixMessage } from "../api"
+import { askPix, clearPix, downloadStockSheet, getPix, isOfflineError, runPixAction, sendPixFile, type PixAnswer, type PixKpi, type PixLink, type PixMessage, type PixPhoto } from "../api"
 
 /**
  * Colores de la marca (logo Punto Fadey / Fadey Solutions): azul marino, neón azul, dorado y plateado.
@@ -132,6 +132,32 @@ function Kpis({ items }: { items: PixKpi[] }) {
   )
 }
 
+/** Fotos para revisar: tocar una la quita (queda gris con ✕); se puede volver a tocar para incluirla. */
+function Gallery({ items, excluded, onToggle, editable }: { items: PixPhoto[]; excluded: Set<string>; onToggle: (id: string) => void; editable: boolean }) {
+  return (
+    <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+      {items.map((item) => {
+        const off = excluded.has(item.id)
+        return (
+          <button
+            key={item.id}
+            type="button"
+            disabled={!editable}
+            onClick={() => onToggle(item.id)}
+            title={`${item.label} · ${item.sub}`}
+            className={`group relative overflow-hidden rounded-xl border bg-white text-left transition ${off ? "border-rose-300 opacity-40" : "border-slate-200 hover:border-[#f5b301]"} disabled:cursor-default`}
+          >
+            <img src={item.src} alt={item.label} referrerPolicy="no-referrer" className="aspect-square w-full bg-slate-50 object-contain p-1" />
+            {off ? <span className="absolute inset-0 grid place-items-center text-2xl font-black text-rose-600">✕</span> : null}
+            <span className="block truncate px-1.5 pb-1 text-[10px] font-semibold leading-tight text-[#0a1a3f]">{item.label}</span>
+            <span className={`block truncate px-1.5 pb-1.5 text-[9px] leading-tight ${item.sub.includes("⚠️") ? "text-amber-700" : "text-slate-400"}`}>{item.sub}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export function PixChat({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate()
   const [name, setName] = useState("PIX")
@@ -144,6 +170,8 @@ export function PixChat({ open, onClose }: { open: boolean; onClose: () => void 
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  // Fotos que el usuario quitó de una galería (por mensaje).
+  const [excluded, setExcluded] = useState<Record<string, string[]>>({})
 
   useEffect(() => {
     if (!open) return
@@ -177,7 +205,7 @@ export function PixChat({ open, onClose }: { open: boolean; onClose: () => void 
   }
 
   function addAnswer(res: PixAnswer) {
-    setMessages((list) => [...list, { id: res.id, role: "assistant", content: res.reply, links: res.links, action: res.action, kpis: res.kpis }])
+    setMessages((list) => [...list, { id: res.id, role: "assistant", content: res.reply, links: res.links, action: res.action, kpis: res.kpis, gallery: res.gallery }])
     if (res.suggestions.length) setSuggestions(res.suggestions)
   }
 
@@ -204,7 +232,7 @@ export function PixChat({ open, onClose }: { open: boolean; onClose: () => void 
     setMessages((list) => [...list.map((m) => (m.id === message.id ? { ...m, action: undefined } : m)), { id: `local-${Date.now()}`, role: "user", content: cancel ? "Cancelar" : "Aplicar cambios" }])
     setBusy(true)
     try {
-      addAnswer(await runPixAction(id, cancel))
+      addAnswer(await runPixAction(id, cancel, excluded[message.id] ?? []))
     } catch (err) {
       setError(failMessage(err))
     } finally {
@@ -323,6 +351,21 @@ export function PixChat({ open, onClose }: { open: boolean; onClose: () => void 
                 <div className="min-w-0 max-w-[90%] rounded-2xl rounded-tl-md border border-slate-200/80 border-l-[3px] border-l-[#f5b301] bg-white px-3.5 py-2.5 text-slate-700 shadow-sm">
                   {m.kpis?.length ? <Kpis items={m.kpis} /> : null}
                   <Rich text={m.content} />
+                  {m.gallery?.length ? (
+                    <Gallery
+                      items={m.gallery}
+                      excluded={new Set(excluded[m.id] ?? [])}
+                      editable={Boolean(m.action) && !busy}
+                      onToggle={(photoId) =>
+                        setExcluded((current) => {
+                          const list = new Set(current[m.id] ?? [])
+                          if (list.has(photoId)) list.delete(photoId)
+                          else list.add(photoId)
+                          return { ...current, [m.id]: [...list] }
+                        })
+                      }
+                    />
+                  ) : null}
                   {m.links?.length ? (
                     <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-slate-100 pt-2.5">
                       {m.links.map((link) => (
@@ -348,7 +391,7 @@ export function PixChat({ open, onClose }: { open: boolean; onClose: () => void 
                         className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#f5b301] to-[#fcd34d] px-3 py-1.5 text-xs font-bold text-[#0a1a3f] shadow hover:brightness-105 disabled:opacity-50"
                       >
                         <Check size={13} />
-                        {m.action.label}
+                        {m.gallery?.length ? m.action.label.replace(/[(][0-9]+[)]/, `(${m.gallery.length - (excluded[m.id]?.length ?? 0)})`) : m.action.label}
                       </button>
                       <button
                         type="button"

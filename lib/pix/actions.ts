@@ -36,6 +36,7 @@ import {
   type LossOrder,
 } from "@/lib/pix/ops"
 import { addMovement } from "@/lib/cash"
+import { applyPhotos, catalogCheckText, findPhotos, photosPreview, wantsCatalogCheck, wantsPhotos, type GalleryItem, type PhotoCandidate } from "@/lib/pix/photos"
 import { fold } from "@/lib/pix/text"
 
 export type PixAction = { id: string; label: string }
@@ -48,6 +49,7 @@ type Pending =
   | { kind: "product_toggle"; productId: string; active: boolean }
   | { kind: "bulk_price"; ids: string[]; order: BulkOrder }
   | { kind: "requirement"; lines: { productId: string; quantity: string }[] }
+  | { kind: "photos"; items: PhotoCandidate[] }
   | { kind: "cash"; order: CashOrder }
   | { kind: "loss"; productId: string; unitId: string; order: LossOrder }
   | { kind: "customer"; order: CustomerOrder }
@@ -70,7 +72,7 @@ export function isPending(id: string) {
   return Boolean(entry && entry.expires >= Date.now())
 }
 
-export type ActionReply = { reply: string; links: Link[]; source: string; action?: PixAction; kpis?: Kpi[]; suggestions?: string[] }
+export type ActionReply = { reply: string; links: Link[]; source: string; action?: PixAction; kpis?: Kpi[]; suggestions?: string[]; gallery?: GalleryItem[] }
 
 const has = (ctx: TenantContext, permission: Parameters<typeof can>[1]) => can(ctx.role, permission, ctx.grants)
 
@@ -223,6 +225,19 @@ export async function previewFile(ctx: TenantContext, file: Buffer, fileName: st
 /* ───────────── Crear y modificar productos escribiendo ───────────── */
 
 export async function textAction(ctx: TenantContext, text: string, m: string): Promise<ActionReply | null> {
+  // Fotos de referencia para los productos que no tienen (antes que «revisar el catálogo»).
+  if (wantsPhotos(m)) {
+    const found = await findPhotos(ctx)
+    if ("error" in found) return { reply: found.error, links: [], source: "photos_denied" }
+    const preview = photosPreview(found)
+    if (!found.found.length) return { reply: preview.text, links: [{ label: "Productos y marcas", href: "/productos" }], source: "photos_none" }
+    const id = keep(ctx, { kind: "photos", items: found.found })
+    return { reply: preview.text, links: [], source: "photos_preview", gallery: preview.gallery, action: { id, label: `Aplicar fotos (${found.found.length})` } }
+  }
+  if (wantsCatalogCheck(m)) {
+    const check = await catalogCheckText(ctx)
+    return { reply: check.text, links: [{ label: "Productos y marcas", href: "/productos" }], source: "catalog_check", kpis: check.kpis, suggestions: ["Pon fotos a los productos que no tienen", "Margen bajo"] }
+  }
   // Requerimiento, caja, mermas, clientes y abonos.
   if (wantsRequirement(m)) {
     const check = await checkRequirement(ctx)
@@ -313,7 +328,7 @@ export function cancelAction(ctx: TenantContext, id: string) {
   return { reply: "Listo, no cambié nada.", links: [] as Link[], source: "action_cancelled" }
 }
 
-export async function runAction(ctx: TenantContext, id: string): Promise<ActionReply> {
+export async function runAction(ctx: TenantContext, id: string, opts: { exclude?: string[] } = {}): Promise<ActionReply> {
   const entry = PENDING.get(id)
   if (!entry || entry.userId !== ctx.userId || entry.businessId !== ctx.businessId || entry.expires < Date.now()) {
     PENDING.delete(id)
@@ -335,6 +350,15 @@ export async function runAction(ctx: TenantContext, id: string): Promise<ActionR
     const lines = [`✅ Stock ajustado en **${result.applied}** producto(s)/almacén. Cada ajuste quedó en el kardex.`]
     if (result.failed.length) lines.push("", `No se pudieron ajustar (${result.failed.length}):`, ...result.failed.slice(0, 8).map((f) => `- ${f}`))
     return { reply: lines.join("\n"), links: [{ label: "Almacenes", href: "/inventario/almacenes" }], source: "stock_sheet_applied" }
+  }
+  if (entry.kind === "photos") {
+    const skip = new Set(opts.exclude ?? [])
+    const chosen = entry.items.filter((item) => !skip.has(item.productId))
+    if (!chosen.length) return { reply: "Quitaste todas las fotos, así que no guardé ninguna.", links: [], source: "photos_applied" }
+    const result = await applyPhotos(ctx, chosen)
+    const lines = [`✅ Guardé **${result.saved}** foto(s) de referencia${skip.size ? ` (quitaste ${skip.size})` : ""}. Ya se ven en Caja y en Productos.`]
+    if (result.failed.length) lines.push("", `No se pudieron guardar (${result.failed.length}):`, ...result.failed.slice(0, 8).map((f) => `- ${f}`))
+    return { reply: lines.join(String.fromCharCode(10)), links: [{ label: "Productos y marcas", href: "/productos" }], source: "photos_applied" }
   }
   if (entry.kind === "requirement") {
     await applyRequirement(ctx, entry.lines)
