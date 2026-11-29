@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom"
 import { Check, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react"
 import { ProductPhoto } from "../components/ProductPhoto"
-import { createTaxonomy, getCatalog, setCatalogProductActive } from "../api"
+import { createTaxonomy, getCatalog, getExpiryGroups, setCatalogProductActive, type ExpiryProduct } from "../api"
 import { ProductSheetButtons } from "../components/ProductSheet"
 import { TaxonomyPage } from "./TaxonomyPage"
 
@@ -25,8 +25,14 @@ export function CatalogPage() {
   const [notice, setNotice] = useState("")
   const [busyId, setBusyId] = useState("")
 
+  // Vencimiento de cada producto (almacén actual): la fecha más próxima y si queda stock sin fecha.
+  const [expiry, setExpiry] = useState<Map<string, ExpiryProduct>>(new Map())
+
   async function reload() {
     setData(await getCatalog())
+    getExpiryGroups()
+      .then((result) => setExpiry(new Map(result.products.map((item) => [item.productId, item]))))
+      .catch(() => setExpiry(new Map()))
   }
 
   useEffect(() => {
@@ -215,6 +221,7 @@ export function CatalogPage() {
                 <th className="px-3 py-3 text-right font-semibold">Precio venta</th>
                 <th className="px-3 py-3 text-right font-semibold">Precio compra</th>
                 <th className="px-3 py-3 text-center font-semibold">Stock</th>
+                <th className="px-3 py-3 text-center font-semibold">Vence</th>
                 <th className="px-3 py-3 text-center font-semibold">¿Activo?</th>
                 <th className="px-3 py-3" />
               </tr>
@@ -250,6 +257,9 @@ export function CatalogPage() {
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{product.cost || "—"}</td>
                     <td className="px-3 py-2.5 text-center">
                       <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${low}`}>{product.stock}</span>
+                    </td>
+                    <td className="px-3 py-2.5 text-center">
+                      <ExpiryBadge item={expiry.get(product.id)} />
                     </td>
                     <td className="px-3 py-2.5 text-center">
                       {product.active ? (
@@ -350,5 +360,24 @@ function BrandButton({ name, count, active, onClick, muted = false }: { name: st
         {name} <span className="text-xs font-normal text-slate-500">({count})</span>
       </span>
     </button>
+  )
+}
+
+/** Fecha de vencimiento más próxima (rojo ≤ 15 días, ámbar ≤ 30) o «Sin fecha» si tiene stock sin fecha. */
+function ExpiryBadge({ item }: { item?: ExpiryProduct }) {
+  if (!item) return <span className="text-xs text-slate-300">—</span>
+  const next = item.lots.map((lot) => lot.expiresAt).filter(Boolean).sort()[0]
+  const undated = Number(item.undated) > 0
+  if (!next) return <span className="whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-500">Sin fecha</span>
+  const days = Math.round((new Date(`${next}T00:00:00`).getTime() - new Date(new Date().toDateString()).getTime()) / 86_400_000)
+  const tone = days < 0 ? "bg-red-600 text-white" : days <= 15 ? "bg-red-50 text-red-700" : days <= 30 ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-700"
+  const [y, m, d] = next.split("-")
+  return (
+    <span className="inline-flex flex-col items-center gap-0.5">
+      <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${tone}`} title={days < 0 ? `Vencido hace ${-days} días` : `En ${days} días`}>
+        {d}/{m}/{y}
+      </span>
+      {undated ? <span className="text-[10px] text-slate-400">+ {item.undated} sin fecha</span> : null}
+    </span>
   )
 }

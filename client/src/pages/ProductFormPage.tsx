@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react"
-import { Boxes, DollarSign, Layers, Package, Trash2 } from "lucide-react"
+import { Boxes, CalendarClock, DollarSign, Layers, Package, Trash2 } from "lucide-react"
 import { Link, useNavigate, useParams } from "react-router-dom"
-import { getCatalogForm, getCatalogProduct, saveCatalogProduct } from "../api"
+import { getCatalogForm, getCatalogProduct, getExpiryGroups, saveCatalogProduct, saveExpiryGroups } from "../api"
 import { ProductPhoto } from "../components/ProductPhoto"
 import { playScanPit, ScannerButton } from "../components/Scanner"
 
@@ -50,6 +50,10 @@ export function ProductFormPage() {
   const [imagePath, setImagePath] = useState<string | null>(null)
   // Presentaciones de venta (kilo, medio kilo, saco…): se conservan al guardar.
   const [presentations, setPresentations] = useState<PresentationRow[]>([])
+  // Vencimiento: al crear, una fecha para la cantidad inicial; al editar, las fechas del stock del almacén actual.
+  const [newExpiry, setNewExpiry] = useState("")
+  const [expiry, setExpiry] = useState<{ stock: number; unit: string; lots: ExpiryRow[] } | null>(null)
+  const [expiryOriginal, setExpiryOriginal] = useState("")
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [pending, setPending] = useState(false)
@@ -85,6 +89,15 @@ export function ProductFormPage() {
             trackLots: data.values.trackLots,
             isActive: data.values.isActive,
           })
+          getExpiryGroups()
+            .then((result) => {
+              if (cancelled) return
+              const item = result.products.find((row) => row.productId === productId)
+              const lots = (item?.lots ?? []).map((lot) => ({ id: lot.id, expiresAt: lot.expiresAt, quantity: lot.quantity }))
+              setExpiry(item ? { stock: Number(item.stock), unit: item.unit, lots } : { stock: 0, unit: "", lots: [] })
+              setExpiryOriginal(JSON.stringify(lots))
+            })
+            .catch(() => setExpiry(null))
           setPresentations(
             (data.values.presentations ?? []).map((item) => ({
               id: item.id,
@@ -131,7 +144,7 @@ export function ProductFormPage() {
     setPending(true)
     setError("")
     try {
-      await saveCatalogProduct({
+      const saved = await saveCatalogProduct({
         id: productId,
         name: form.name,
         // El código interno se genera solo al crear; al editar se conserva el que tenía.
@@ -152,6 +165,19 @@ export function ProductFormPage() {
         barcodes: form.barcode ? [form.barcode] : [],
         presentations: presentationsToSave(),
       })
+      const savedId = productId ?? (saved as { id?: string } | undefined)?.id
+      if (!editing && newExpiry && Number(form.initialQuantity.replace(",", ".")) > 0 && savedId) {
+        await saveExpiryGroups(savedId, [{ expiresAt: newExpiry, quantity: form.initialQuantity.replace(",", ".") }])
+      }
+      if (editing && productId && expiry && expiry.stock > 0) {
+        const rows = expiry.lots.filter((lot) => lot.expiresAt || lot.quantity)
+        if (JSON.stringify(rows) !== expiryOriginal) {
+          await saveExpiryGroups(
+            productId,
+            rows.map((lot) => ({ id: lot.id, expiresAt: lot.expiresAt, quantity: String(lot.quantity || "0").replace(",", ".") })),
+          )
+        }
+      }
       navigate(`/productos`)
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo guardar")
@@ -366,7 +392,27 @@ export function ProductFormPage() {
           </div>
         </Section>
 
-        {/* 4. Presentaciones de venta */}
+        {/* 4. Vencimiento */}
+        <Section color="#dc2626" icon={<CalendarClock size={18} />} title="Vencimiento" subtitle="Fecha de vencimiento del stock. Avisa 30 y 15 días antes y sale en el informe «Productos a vencer».">
+          {!editing ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Fecha de vencimiento (opcional)" hint="Se aplica a la cantidad inicial. Las próximas compras traen su propia fecha.">
+                <input type="date" className={input} value={newExpiry} onChange={(e) => setNewExpiry(e.target.value)} />
+              </Field>
+              {newExpiry && !(Number(form.initialQuantity.replace(",", ".")) > 0) ? (
+                <p className="self-center rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">Escribe la cantidad inicial para guardar la fecha.</p>
+              ) : null}
+            </div>
+          ) : !expiry ? (
+            <p className="text-sm text-slate-500">Cargando…</p>
+          ) : expiry.stock <= 0 ? (
+            <p className="text-sm text-slate-500">Sin stock en este almacén. La fecha se registra al recibir la compra (cada línea trae su vencimiento).</p>
+          ) : (
+            <ExpiryEditor expiry={expiry} onChange={(lots) => setExpiry((current) => (current ? { ...current, lots } : current))} />
+          )}
+        </Section>
+
+        {/* 5. Presentaciones de venta */}
         <Section
           color="#0284c7"
           icon={<Layers size={18} />}
@@ -477,6 +523,89 @@ export function ProductFormPage() {
           </button>
         </div>
       </form>
+    </div>
+  )
+}
+
+type ExpiryRow = { id?: string; expiresAt: string; quantity: string }
+
+/** Fechas del stock: una sola fecha para todo, o varias (lotes) con su cantidad; lo que sobra queda «sin fecha». */
+function ExpiryEditor({ expiry, onChange }: { expiry: { stock: number; unit: string; lots: ExpiryRow[] }; onChange: (lots: ExpiryRow[]) => void }) {
+  const dated = expiry.lots.reduce((sum, lot) => sum + (Number(String(lot.quantity).replace(",", ".")) || 0), 0)
+  const undated = Math.round((expiry.stock - dated) * 10000) / 10000
+  const stockText = `${Math.round(expiry.stock * 10000) / 10000} ${expiry.unit}`
+  const set = (index: number, patch: Partial<ExpiryRow>) => onChange(expiry.lots.map((lot, i) => (i === index ? { ...lot, ...patch } : lot)))
+
+  if (!expiry.lots.length) {
+    return (
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={`Fecha de vencimiento (todo el stock: ${stockText})`} hint="Si el stock tiene varias fechas, usa «Varias fechas».">
+          <input type="date" className={input} value="" onChange={(e) => e.target.value && onChange([{ expiresAt: e.target.value, quantity: String(expiry.stock) }])} />
+        </Field>
+        <div className="flex items-end">
+          <button
+            type="button"
+            onClick={() => onChange([{ expiresAt: "", quantity: "" }])}
+            className="inline-flex h-11 items-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+          >
+            + Varias fechas
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-2">
+      <table className="w-full max-w-xl border-collapse text-sm">
+        <thead className="bg-slate-50 text-left text-slate-600">
+          <tr>
+            <th className="border border-slate-200 px-2 py-1.5 font-semibold">Vence</th>
+            <th className="border border-slate-200 px-2 py-1.5 font-semibold">Cantidad ({expiry.unit})</th>
+            <th className="w-10 border border-slate-200" />
+          </tr>
+        </thead>
+        <tbody>
+          {expiry.lots.map((lot, index) => (
+            <tr key={lot.id ?? `nuevo-${index}`}>
+              <td className="border border-slate-200 p-1">
+                <input type="date" className="h-9 w-full rounded-lg px-2" value={lot.expiresAt} onChange={(e) => set(index, { expiresAt: e.target.value })} />
+              </td>
+              <td className="border border-slate-200 p-1">
+                <input
+                  inputMode="decimal"
+                  className="h-9 w-full rounded-lg px-2 text-right tabular-nums"
+                  value={lot.quantity}
+                  onChange={(e) => set(index, { quantity: e.target.value })}
+                  placeholder={String(Math.max(0, undated))}
+                />
+              </td>
+              <td className="border border-slate-200 p-1 text-center">
+                <button
+                  type="button"
+                  aria-label="Quitar fecha"
+                  className="grid size-8 place-items-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600"
+                  onClick={() => onChange(expiry.lots.filter((_, i) => i !== index))}
+                >
+                  <Trash2 size={15} />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="flex flex-wrap items-center gap-3 text-xs">
+        <span className={undated < 0 ? "font-semibold text-red-600" : "text-slate-500"}>
+          Stock {stockText} · {undated < 0 ? `las fechas pasan el stock por ${-undated}` : `sin fecha: ${undated} ${expiry.unit}`}
+        </span>
+        <button
+          type="button"
+          onClick={() => onChange([...expiry.lots, { expiresAt: "", quantity: undated > 0 ? String(undated) : "" }])}
+          className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-2.5 font-semibold text-slate-600 hover:bg-slate-50"
+        >
+          + Otra fecha
+        </button>
+      </div>
     </div>
   )
 }
