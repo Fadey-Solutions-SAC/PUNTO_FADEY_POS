@@ -1,5 +1,7 @@
 import ExcelJS from "exceljs"
 import { getProductForm, saveProduct } from "@/lib/catalog"
+import { correctExpiryGroups } from "@/lib/inventory"
+import { dayLabel, isoDay, readDay } from "@/lib/stock-sheet"
 import { prisma } from "@/lib/db"
 import { AppError } from "@/lib/errors"
 import { formatQty, fromMoneyInt, toMoneyInt, toQtyInt } from "@/lib/money"
@@ -25,6 +27,7 @@ const COLUMNS = [
   { key: "min", header: "Stock mínimo", width: 12 },
   { key: "tax", header: "Impuesto", width: 13 },
   { key: "stock", header: "Stock inicial (solo nuevos)", width: 15 },
+  { key: "expiry", header: "Vence (dd/mm/aaaa)", width: 14 },
   { key: "code", header: "Código interno", width: 16 },
   { key: "id", header: "ID (no modificar)", width: 28 },
 ] as const
@@ -39,11 +42,39 @@ async function activeProducts(ctx: TenantContext) {
   })
 }
 
+/** Fecha de vencimiento más próxima de cada producto (lotes con stock), "aaaa-mm-dd". */
+async function nextExpiry(ctx: TenantContext) {
+  const lots = await prisma.lot.findMany({
+    where: { businessId: ctx.businessId, quantity: { gt: 0 }, expiresAt: { not: null } },
+    select: { productId: true, expiresAt: true },
+    orderBy: { expiresAt: "asc" },
+  })
+  const map = new Map<string, string>()
+  for (const lot of lots) if (lot.expiresAt && !map.has(lot.productId)) map.set(lot.productId, isoDay(lot.expiresAt))
+  return map
+}
+
+/** Todo el stock del producto (en cada almacén donde tenga) queda con esa fecha de vencimiento. */
+async function setExpiry(ctx: TenantContext, productId: string, iso: string) {
+  const balances = await prisma.stockBalance.findMany({
+    where: { businessId: ctx.businessId, productId, quantity: { gt: 0 } },
+    include: { warehouse: { select: { name: true } } },
+  })
+  if (!balances.length) throw new AppError("sin stock: la fecha se registra al recibir la compra")
+  for (const balance of balances) {
+    await correctExpiryGroups(
+      { ...ctx, warehouseId: balance.warehouseId, warehouseName: balance.warehouse.name },
+      { productId, lots: [{ expiresAt: iso, quantity: formatQty(balance.quantity) }] },
+    )
+  }
+}
+
 export async function buildProductSheet(ctx: TenantContext) {
   assertCan(ctx, "catalogWrite")
-  const [products, units] = await Promise.all([
+  const [products, units, expiry] = await Promise.all([
     activeProducts(ctx),
     prisma.unit.findMany({ where: { businessId: ctx.businessId }, orderBy: { symbol: "asc" }, select: { symbol: true } }),
+    nextExpiry(ctx),
   ])
   const book = new ExcelJS.Workbook()
   book.creator = "Punto Fadey"
@@ -61,6 +92,12 @@ export async function buildProductSheet(ctx: TenantContext) {
       Number(formatQty(product.minStock)),
       TAX_LABEL[product.taxType] ?? product.taxType,
       null,
+      expiry.has(product.id)
+        ? (() => {
+            const [y, m, d] = expiry.get(product.id)!.split("-").map(Number)
+            return new Date(Date.UTC(y, m - 1, d))
+          })()
+        : null,
       product.internalCode,
       product.id,
     ])
@@ -79,13 +116,18 @@ export async function buildProductSheet(ctx: TenantContext) {
       cell.border = { top: border, left: border, bottom: border, right: border }
       if (r === 1) {
         cell.font = { bold: true, color: { argb: "FFFFFFFF" } }
-        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: key === "id" ? "FF64748B" : "FF1E293B" } }
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: key === "id" ? "FF64748B" : key === "expiry" ? "FFDC2626" : "FF1E293B" } }
         cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true }
         continue
       }
       const isNew = r >= firstBlank
       if (isNew) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFECFDF5" } }
       else if (key === "stock") cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } }
+      else if (key === "expiry") cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFEE2E2" } }
+      if (key === "expiry") {
+        cell.numFmt = "dd/mm/yyyy"
+        cell.alignment = { horizontal: "center" }
+      }
       if (key === "barcode" || key === "code") cell.numFmt = "@"
       if (key === "cost" || key === "price") cell.numFmt = "0.00"
       if (key === "min" || key === "stock") cell.numFmt = "0.####"
@@ -134,7 +176,7 @@ export type ProductSheetRow = {
   id?: string
   name: string
   changes: string[]
-  values: { barcode: string; name: string; brand: string; unitId: string; cost: string; price: string; min: string; tax: string; stock: string; code: string }
+  values: { barcode: string; name: string; brand: string; unitId: string; cost: string; price: string; min: string; tax: string; stock: string; code: string; expiry: string; expiryChanged: boolean }
 }
 
 /** Lee la plantilla y devuelve los productos nuevos y los cambios en los existentes (sin guardar). */
@@ -153,12 +195,18 @@ export async function readProductSheet(ctx: TenantContext, file: Buffer) {
   const where = new Map<Key, number>()
   sheet.getRow(1).eachCell((cell, c) => {
     const h = text(cell.value).toLowerCase()
-    const found = COLUMNS.find((item) => h === item.header.toLowerCase() || (item.key === "id" && h.startsWith("id")) || (item.key === "stock" && h.startsWith("stock inicial")))
+    const found = COLUMNS.find(
+      (item) =>
+        h === item.header.toLowerCase() ||
+        (item.key === "id" && h.startsWith("id")) ||
+        (item.key === "stock" && h.startsWith("stock inicial")) ||
+        (item.key === "expiry" && (h.startsWith("vence") || h.startsWith("vencimiento"))),
+    )
     if (found && !where.has(found.key)) where.set(found.key, c)
   })
   if (!where.has("name")) throw new AppError("No encontré la columna Producto. Usa la plantilla descargada desde Productos.")
 
-  const [products, units] = await Promise.all([activeProducts(ctx), prisma.unit.findMany({ where: { businessId: ctx.businessId } })])
+  const [products, units, expiry] = await Promise.all([activeProducts(ctx), prisma.unit.findMany({ where: { businessId: ctx.businessId } }), nextExpiry(ctx)])
   const allProducts = await prisma.product.findMany({ where: { businessId: ctx.businessId }, select: { id: true, name: true, internalCode: true, isActive: true } })
   const byId = new Map(products.map((p) => [p.id, p]))
   const unitBy = (value: string) => {
@@ -203,6 +251,9 @@ export async function readProductSheet(ctx: TenantContext, file: Buffer) {
       const clean = key === "cost" || key === "price" ? money(v) : qty(v)
       if (v && (!/[0-9]/.test(clean) || !(Number(clean) >= 0))) rowErrors.push(`${label} "${v}" no es un número válido`)
     }
+    const day = where.has("expiry") ? readDay(row.getCell(where.get("expiry")!).value) : ""
+    if (day === null) rowErrors.push("la fecha de vencimiento no se entiende (usa dd/mm/aaaa)")
+    if (day && !existing && !(Number(qty(read("stock"))) > 0)) rowErrors.push("para la fecha de vencimiento escribe también el stock inicial")
     const barcode = read("barcode").replace(/\s+/g, "")
     if (barcode) {
       const owner = barcodeOwner.get(barcode)
@@ -233,6 +284,8 @@ export async function readProductSheet(ctx: TenantContext, file: Buffer) {
       tax,
       stock: qty(read("stock")),
       code: read("code"),
+      expiry: day ?? "",
+      expiryChanged: Boolean(day) && day !== (existing ? expiry.get(existing.id) : undefined),
     }
     if (!existing) {
       rows.push({ kind: "new", line, name, changes: [], values })
@@ -257,6 +310,11 @@ export async function readProductSheet(ctx: TenantContext, file: Buffer) {
       }
       changes.push(`Código interno: ${existing.internalCode} → ${values.code}`)
     }
+    if (values.expiryChanged) {
+      const current = expiry.get(existing.id)
+      if (!existing.balances.some((b) => b.quantity > 0)) errors.push(`Fila ${line} (${name}): sin stock, la fecha de vencimiento se registra al recibir la compra`)
+      else changes.push(`Vence: ${current ? dayLabel(current) : "Sin fecha"} → ${dayLabel(values.expiry)}`)
+    }
     if (values.stock) errors.push(`Fila ${line} (${name}): el stock inicial solo vale para productos nuevos; el stock se ajusta en Almacenes → plantilla de stock`)
     if (changes.length) rows.push({ kind: "update", line, id: existing.id, name: existing.name, changes, values })
   })
@@ -273,6 +331,12 @@ export async function applyProductSheet(ctx: TenantContext, file: Buffer) {
     const v = row.values
     try {
       if (row.kind === "update") {
+        const onlyExpiry = row.changes.length === 1 && row.changes[0].startsWith("Vence:")
+        if (onlyExpiry) {
+          await setExpiry(ctx, row.id!, v.expiry)
+          updated++
+          continue
+        }
         const { values: current } = await getProductForm(ctx, row.id!)
         const barcodes = [...current.barcodes]
         if (v.barcode && v.barcode !== barcodes[0]) {
@@ -293,9 +357,10 @@ export async function applyProductSheet(ctx: TenantContext, file: Buffer) {
           taxType: v.tax || current.taxType,
           barcodes: [...new Set(barcodes.filter(Boolean))],
         })
+        if (row.changes.some((change) => change.startsWith("Vence:"))) await setExpiry(ctx, row.id!, v.expiry)
         updated++
       } else {
-        await saveProduct(ctx, {
+        const saved = await saveProduct(ctx, {
           name: v.name,
           internalCode: v.code || undefined,
           brandName: v.brand || undefined,
@@ -313,6 +378,11 @@ export async function applyProductSheet(ctx: TenantContext, file: Buffer) {
           presentations: [],
         })
         created++
+        if (v.expiry && Number(v.stock) > 0) {
+          await correctExpiryGroups(ctx, { productId: saved.id, lots: [{ expiresAt: v.expiry, quantity: v.stock }] }).catch((error: unknown) => {
+            failed.push(`Fila ${row.line} (${row.name}): se creó, pero no se guardó el vencimiento (${error instanceof Error ? error.message : "error"})`)
+          })
+        }
       }
     } catch (error) {
       failed.push(`Fila ${row.line} (${row.name}): ${error instanceof Error ? error.message : "no se pudo guardar"}`)

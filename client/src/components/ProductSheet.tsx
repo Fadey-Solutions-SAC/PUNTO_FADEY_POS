@@ -140,6 +140,7 @@ function PreviewDialog({ preview, onClose, onApplied }: { preview: Preview; onCl
                   <th className={`${cell} text-right`}>P. compra</th>
                   <th className={`${cell} text-right`}>P. venta</th>
                   <th className={`${cell} text-right`}>Stock inicial</th>
+                  <th className={`${cell} text-center`}>Vence</th>
                   <th className={cell}>Cód. barras</th>
                 </tr>
               </thead>
@@ -151,6 +152,7 @@ function PreviewDialog({ preview, onClose, onApplied }: { preview: Preview; onCl
                     <td className={`${cell} text-right tabular-nums`}>{row.values.cost || "0"}</td>
                     <td className={`${cell} text-right tabular-nums`}>{row.values.price || "0"}</td>
                     <td className={`${cell} text-right tabular-nums`}>{row.values.stock || "0"}</td>
+                    <td className={`${cell} text-center`}>{row.values.expiry ? row.values.expiry.split("-").reverse().join("/") : "—"}</td>
                     <td className={cell}>{row.values.barcode || "—"}</td>
                   </tr>
                 ))}

@@ -939,7 +939,7 @@ export type ProductSheetRow = {
   id?: string
   name: string
   changes: string[]
-  values: { barcode: string; name: string; brand: string; cost: string; price: string; min: string; tax: string; stock: string; code: string }
+  values: { barcode: string; name: string; brand: string; cost: string; price: string; min: string; tax: string; stock: string; code: string; expiry?: string }
 }
 
 /** Plantilla Excel de productos (Productos y marcas): todos los productos y filas vacías para nuevos. */

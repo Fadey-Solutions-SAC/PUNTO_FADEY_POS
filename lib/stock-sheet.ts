@@ -18,17 +18,17 @@ const ID_HEADER = "ID (no modificar)"
 const EXPIRY_HEADER = "Vence (dd/mm/aaaa)"
 
 /** Fecha de un lote → "aaaa-mm-dd" (las fechas se guardan a medianoche local). */
-function isoDay(date: Date) {
+export function isoDay(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
 }
 
-function dayLabel(iso: string) {
+export function dayLabel(iso: string) {
   const [y, m, d] = iso.split("-")
   return `${d}/${m}/${y}`
 }
 
 /** Celda de fecha del Excel (fecha real o texto dd/mm/aaaa, d-m-aa, aaaa-mm-dd) → "aaaa-mm-dd", "" si vacía, null si no se entiende. */
-function readDay(value: ExcelJS.CellValue): string | null {
+export function readDay(value: ExcelJS.CellValue): string | null {
   if (value == null || value === "") return ""
   if (value instanceof Date) {
     if (Number.isNaN(value.getTime())) return null
