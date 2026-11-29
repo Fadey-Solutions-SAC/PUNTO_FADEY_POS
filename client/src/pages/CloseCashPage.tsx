@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { Banknote, CheckCircle2, CircleAlert, Coins, CreditCard, Receipt, RotateCcw, Ban, Wallet } from "lucide-react"
-import { closeCash, getClosePreview, type ClosePreview } from "../api"
-import { pendingCount } from "../offline"
+import { getClosePreview, isOfflineError, isServerReachable, type ClosePreview } from "../api"
+import { pendingCount, syncQueuedSales } from "../offline"
+import { closeCashOffline, offlineClosePreview } from "../offline-actions"
+
+const PREVIEW_KEY = "pf-offline-close-preview-v1"
 
 function fmt(cents: number, currency: string) {
   return `${currency === "USD" ? "$" : "S/"} ${(cents / 100).toLocaleString("es-PE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -30,6 +33,25 @@ export function CloseCashPage() {
   useEffect(() => {
     let cancelled = false
     getClosePreview()
+      .then((preview) => {
+        if (isServerReachable()) {
+          try {
+            localStorage.setItem(PREVIEW_KEY, JSON.stringify(preview))
+          } catch {
+            /* noop */
+          }
+        }
+        return preview
+      })
+      .catch((err: unknown) => {
+        // Sin conexión: el último cuadre guardado en este equipo, más lo hecho en cola.
+        if (!isOfflineError(err)) throw err
+        const raw = localStorage.getItem(PREVIEW_KEY)
+        const estimate = offlineClosePreview(raw ? (JSON.parse(raw) as ClosePreview) : null)
+        if (!estimate) throw err
+        return estimate
+      })
+      .then((preview) => (isServerReachable() ? preview : offlineClosePreview(preview) ?? preview))
       .then((preview) => {
         if (cancelled) return
         setData(preview)
@@ -91,9 +113,14 @@ export function CloseCashPage() {
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
     if (!data) return
-    const queued = pendingCount()
-    if (queued > 0) {
-      setError(`Hay ${queued} venta(s) guardada(s) sin conexión en este equipo. Sincronízalas antes de cerrar para que entren en esta caja.`)
+    // Con internet: primero se envía lo guardado sin conexión para que entre en esta caja.
+    let queued = pendingCount()
+    if (queued > 0 && isServerReachable()) {
+      await syncQueuedSales().catch(() => undefined)
+      queued = pendingCount()
+    }
+    if (queued > 0 && isServerReachable()) {
+      setError(`Hay ${queued} operación(es) guardada(s) sin conexión que no se pudieron enviar. Revísalas en Sincronizar antes de cerrar.`)
       return
     }
     if (unconfirmed.length) {
@@ -109,7 +136,7 @@ export function CloseCashPage() {
           return qty > 0 ? `${item.label} x ${qty}` : null
         })
         .filter(Boolean)
-      await closeCash({
+      await closeCashOffline({
         counted: countedLabel,
         notes,
         arqueoDetail: detailLines.length ? `Arqueo: ${detailLines.join(", ")}` : undefined,
@@ -152,7 +179,10 @@ export function CloseCashPage() {
     <form onSubmit={onSubmit} className="space-y-4">
       {queued > 0 ? (
         <Link to="/ventas/sincronizar" className="block rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 hover:bg-amber-100">
-          <b>{queued} venta(s) sin sincronizar.</b> El efectivo esperado todavía no las incluye. Sincroniza antes de cerrar →
+          <b>{queued} operación(es) sin sincronizar.</b>{" "}
+          {isServerReachable()
+            ? "El efectivo esperado todavía no las incluye: al cerrar se envían primero →"
+            : "Sin conexión: el esperado no incluye lo vendido sin internet. El cierre se guarda y el cuadre exacto se calcula al volver internet →"}
         </Link>
       ) : null}
 

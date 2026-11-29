@@ -383,7 +383,7 @@ export function Shell({ panel }: { panel: PanelBootstrap }) {
             <NavLink
               to="/ventas/sincronizar"
               className="inline-flex items-center gap-1 rounded-full bg-sky-400 px-2 py-0.5 text-[11px] font-bold text-sky-950 shadow-sm hover:bg-sky-300"
-              title="Ventas guardadas sin conexión"
+              title="Ventas y operaciones guardadas sin conexión"
             >
               ⟳ {queued}
               <span className="hidden sm:inline">por sincronizar</span>

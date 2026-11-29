@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react"
 import { Link, useParams } from "react-router-dom"
+import { QueuedOpsList } from "../components/QueuedOpsList"
 import {
   discardQueuedSale,
   getQueuedSale,
   listQueuedSales,
   OFFLINE_EVENT,
   syncedSaleId,
+  listQueuedOps,
   syncQueuedSales,
   type QueuedSale,
 } from "../offline"
@@ -184,7 +186,7 @@ export function SyncPage() {
       setMessage(
         `${result.sent} enviada${result.sent === 1 ? "" : "s"}${result.failed ? ` · ${result.failed} con error` : ""}.`,
       )
-    else setMessage("No había ventas para enviar.")
+    else setMessage("No había nada para enviar.")
   }
 
   const pendingTotal = items.reduce((sum, item) => sum + item.totalCents, 0)
@@ -210,7 +212,7 @@ export function SyncPage() {
           ) : null}
           <button
             type="button"
-            disabled={busy || items.length === 0}
+            disabled={busy || (items.length === 0 && listQueuedOps().length === 0)}
             onClick={() => void run(false)}
             className="h-11 rounded-xl bg-sky-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-sky-700 disabled:opacity-50"
           >
@@ -220,6 +222,8 @@ export function SyncPage() {
       </div>
 
       {message ? <p className="rounded-xl bg-slate-100 px-3 py-2 text-sm text-slate-700">{message}</p> : null}
+
+      <QueuedOpsList busy={busy} onRetry={() => void run(true)} />
 
       {items.length === 0 ? (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-8 text-center text-sm text-emerald-800">

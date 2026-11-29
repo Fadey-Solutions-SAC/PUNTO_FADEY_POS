@@ -20,6 +20,9 @@ import { readPrefs } from "../lib/local-assistant"
 import { dropParked, listParked, parkSale, PARKED_EVENT, takeParked, type ParkedSale } from "../parked"
 import {
   cacheProducts,
+  cachedProducts,
+  queuedCashState,
+  refreshOfflineCatalog,
   confirmSaleOrQueue,
   lookupCachedProduct,
   pendingCount,
@@ -207,8 +210,10 @@ export function SalesPage() {
         return JSON.parse(raw) as Awaited<ReturnType<typeof getSaleStatus>>
       })
       .then((status) => {
-        setCashOpen(status.cashOpen)
-        setRegisterName(status.registerName)
+        // Sin conexión: si se abrió o cerró la caja estando sin internet, manda lo que quedó en cola.
+        const local = isServerReachable() ? null : queuedCashState().state
+        setCashOpen(local ? local.open : status.cashOpen)
+        setRegisterName(local?.open ? local.registerName : status.registerName)
         setOpenedAtLabel(status.openedAtLabel)
         setOpeningLabel(status.openingLabel)
         setCurrency(status.currency)
@@ -237,7 +242,11 @@ export function SalesPage() {
           setProducts(data.products)
           setCurrency(data.currency)
           // Si la respuesta vino de la copia del service worker, no se reescribe la copia local.
-          if (isServerReachable() && !query.trim() && !brandId) cacheProducts(data.currency, data.products)
+          if (isServerReachable() && !query.trim() && !brandId) {
+            if (!cachedProducts()) cacheProducts(data.currency, data.products)
+            // Copia de todo el catálogo para vender sin conexión.
+            void refreshOfflineCatalog()
+          }
         })
         .catch(() => {
           const local = searchCachedProducts(query, brandId || undefined)
@@ -476,6 +485,16 @@ export function SalesPage() {
           receivedCents: isCredit ? 0 : paidCents,
           changeCents: isCredit ? 0 : changeCents,
           currency,
+          // Sin conexión: la boleta o factura se crea sola al enviar la venta.
+          document:
+            docKind !== "NOTA"
+              ? {
+                  docType: docKind,
+                  buyerDocument: buyer.document || undefined,
+                  buyerName: buyer.name.trim() || undefined,
+                  buyerAddress: buyer.address.trim() || undefined,
+                }
+              : undefined,
         },
       )
       const changeState = !isCredit && changeCents > 0 ? { received: money(paidCents), change: money(changeCents), currency } : {}
@@ -486,7 +505,7 @@ export function SalesPage() {
       if (result.offline) {
         setPaying(false)
         navigate(`/ventas/pendiente/${result.id}`, {
-          state: docKind !== "NOTA" ? { documentError: "Sin conexión: la venta quedó guardada. Emite la boleta o factura en Facturación cuando vuelva internet." } : undefined,
+          state: docKind !== "NOTA" ? { documentError: "Sin conexión: la venta quedó guardada. La boleta o factura se crea sola al volver internet (revísala luego en Facturación)." } : undefined,
         })
         return
       }
@@ -837,7 +856,7 @@ export function SalesPage() {
           className="mb-3 flex items-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-3 py-2 text-sm font-medium text-sky-900 hover:bg-sky-100"
         >
           <span className="grid size-6 place-items-center rounded-full bg-sky-600 text-xs font-bold text-white">{queued}</span>
-          {queued === 1 ? "venta guardada sin conexión" : "ventas guardadas sin conexión"} · ver y sincronizar
+          {queued === 1 ? "operación guardada sin conexión" : "operaciones guardadas sin conexión"} · ver y sincronizar
         </Link>
       ) : null}
 

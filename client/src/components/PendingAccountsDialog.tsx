@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
-import { getCustomerCredits, postCustomerAbono } from "../api"
+import { getCustomerCredits } from "../api"
+import { postAbonoOffline } from "../offline-actions"
 import type { ParkedSale } from "../parked"
 
 type Data = Awaited<ReturnType<typeof getCustomerCredits>>
@@ -70,8 +71,12 @@ export function PendingAccountsDialog({
     setError("")
     setMessage("")
     try {
-      await postCustomerAbono({ customerId: customer.id, saleId: "", amount, method })
-      setMessage(`Cobrado ${money(Math.round(Number(amount) * 100))} a ${customer.name}`)
+      const result = await postAbonoOffline({ customerId: customer.id, saleId: "", amount, method, customerName: customer.name })
+      setMessage(
+        result.offline
+          ? `Sin conexión: el cobro de ${money(Math.round(Number(amount) * 100))} a ${customer.name} quedó guardado y se registrará al volver internet`
+          : `Cobrado ${money(Math.round(Number(amount) * 100))} a ${customer.name}`,
+      )
       setSelected("")
       await load()
     } catch (err) {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom"
-import { addCashMovement, enterCash, getCashStatus, openCash, type CashStatus } from "../api"
+import { enterCash, type CashStatus } from "../api"
+import { addCashMovementOffline, getCashStatusOffline, openCashOffline } from "../offline-actions"
 
 /** mode: Ingreso de caja o Egreso de caja (módulos del menú); sin mode, la caja con ambos. */
 export function CashPage({ mode }: { mode?: "INCOME" | "EXPENSE" } = {}) {
@@ -10,9 +11,10 @@ export function CashPage({ mode }: { mode?: "INCOME" | "EXPENSE" } = {}) {
   const [type, setType] = useState<string>(mode ?? "INCOME")
   const [amount, setAmount] = useState("")
   const [reason, setReason] = useState("")
+  const [notice, setNotice] = useState("")
 
   const reload = useCallback(async () => {
-    setData(await getCashStatus())
+    setData(await getCashStatusOffline())
   }, [])
 
   useEffect(() => {
@@ -34,7 +36,8 @@ export function CashPage({ mode }: { mode?: "INCOME" | "EXPENSE" } = {}) {
     setPending(true)
     setError("")
     try {
-      await addCashMovement(type, amount, reason)
+      const result = await addCashMovementOffline(type, amount, reason)
+      setNotice(result.offline ? "Sin conexión: el movimiento quedó guardado y se registrará al volver internet." : "")
       setAmount("")
       setReason("")
       await reload()
@@ -92,6 +95,12 @@ export function CashPage({ mode }: { mode?: "INCOME" | "EXPENSE" } = {}) {
       </div>
 
       {error ? <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
+      {notice ? <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{notice}</p> : null}
+      {(data as { offlineView?: boolean } | null)?.offlineView ? (
+        <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Sin conexión: ves la caja guardada en este equipo. Lo que hagas ahora se enviará solo al volver internet.
+        </p>
+      ) : null}
 
       {!session ? (
         data ? <RegisterBoard data={data} onDone={reload} onError={setError} /> : null
@@ -323,7 +332,7 @@ function RegisterBoard({
                 className="space-y-2"
                 onSubmit={(event) => {
                   event.preventDefault()
-                  void act(register.id, () => openCash(register.id, amount || "0"))
+                  void act(register.id, () => openCashOffline(register.id, register.name, amount || "0"))
                 }}
               >
                 <label className="block text-xs font-medium text-slate-600">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
-import { getCustomerCredits, postCustomerAbono } from "../api"
+import { getCustomerCredits } from "../api"
+import { postAbonoOffline } from "../offline-actions"
 
 export function CreditsPage() {
   const [params, setParams] = useSearchParams()
@@ -38,12 +39,14 @@ export function CreditsPage() {
     setPending(true)
     setError("")
     try {
-      await postCustomerAbono({
+      const result = await postAbonoOffline({
         customerId: account.customerId,
         saleId: account.saleId,
         amount,
         method,
+        customerName: account.customerName,
       })
+      if (result.offline) window.alert("Sin conexión: el abono quedó guardado y se registrará al volver internet.")
       setParams({})
       await reload()
     } catch (err) {

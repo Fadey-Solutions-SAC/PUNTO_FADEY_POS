@@ -5,7 +5,7 @@
  * - Fotos e íconos: se muestran desde la copia y se actualizan en segundo plano.
  * - Las operaciones (POST) nunca se guardan aquí: la venta sin conexión la maneja la app con su cola.
  */
-const VERSION = "pf-v4"
+const VERSION = "pf-v5"
 const SHELL = `${VERSION}-shell`
 const ASSETS = `${VERSION}-assets`
 const API = `${VERSION}-api`
@@ -22,6 +22,9 @@ const API_READS = [
   "/api/cash/status",
   "/api/catalog",
   "/api/customers",
+  "/api/customers/credits",
+  "/api/sales/customers",
+  "/api/cash/close-preview",
 ]
 
 const OFFLINE_HTML =

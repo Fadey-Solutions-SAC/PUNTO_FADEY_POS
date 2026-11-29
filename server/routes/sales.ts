@@ -167,7 +167,8 @@ export function registerSalesRoutes(app: Express) {
           brand: { select: { name: true } },
         },
         orderBy: { name: "asc" },
-        take: q ? 40 : 40,
+        // all=1: todo el catálogo para la copia sin conexión de la caja.
+        take: req.query.all === "1" ? 5000 : 40,
       })
 
       const list = products.flatMap((product) => {

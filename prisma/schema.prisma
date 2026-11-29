@@ -910,3 +910,16 @@ model AssistantMessage {
 
   @@index([businessId, userId, createdAt])
 }
+
+/// Operaciones hechas sin conexión y enviadas después (caja, clientes, abonos…): si llegan dos veces
+/// con la misma clave, la segunda devuelve la respuesta guardada y no se repite.
+model OfflineOp {
+  key        String   @id
+  businessId String
+  path       String
+  status     Int
+  response   String
+  createdAt  DateTime @default(now())
+
+  @@index([businessId, createdAt])
+}

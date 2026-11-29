@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
-import { saveCustomer, searchSaleCustomers, type SaleCustomer } from "../api"
+import { type SaleCustomer } from "../api"
+import { saveCustomerOffline, searchCustomersOffline } from "../offline-actions"
 import { DocumentLookup } from "./DocumentLookup"
 
 /** Ventana para elegir el cliente de la venta (o crear uno nuevo al vuelo). */
@@ -29,7 +30,7 @@ export function CustomerPicker({
     let cancelled = false
     setLoading(true)
     const handle = window.setTimeout(() => {
-      searchSaleCustomers(query)
+      searchCustomersOffline(query)
         .then((data) => {
           if (!cancelled) {
             setRows(data.customers)
@@ -54,13 +55,28 @@ export function CustomerPicker({
     setSaving(true)
     setError("")
     try {
-      const created = await saveCustomer({
+      const created = await saveCustomerOffline({
         name: form.name.trim(),
         document: form.document.trim() || undefined,
         phone: form.phone.trim() || undefined,
         creditLimit: form.creditLimit.trim() || "0",
       })
-      const found = await searchSaleCustomers(form.name.trim())
+      if (created.offline) {
+        // Sin conexión: el cliente queda en cola y ya se puede usar en esta venta.
+        const limitCents = Math.round(Number(form.creditLimit.replace(",", ".") || 0) * 100) || 0
+        onPick({
+          id: created.id,
+          name: `${form.name.trim()} (sin enviar)`,
+          document: form.document.trim(),
+          phone: form.phone.trim(),
+          balanceCents: 0,
+          balance: "0.00",
+          limitCents,
+          limit: (limitCents / 100).toFixed(2),
+        })
+        return
+      }
+      const found = await searchCustomersOffline(form.name.trim())
       const customer = found.customers.find((item) => item.id === created.id)
       if (customer) onPick(customer)
       else onClose()

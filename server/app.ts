@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url"
 import { applyDatabaseEnv, uploadsDir } from "../lib/storage"
 import { registerAuthRoutes } from "./routes/auth"
 import { registerBillingRoutes } from "./routes/billing"
+import { offlineReplay } from "../lib/offline-ops"
 import { registerCashRoutes } from "./routes/cash"
 import { registerCatalogRoutes } from "./routes/catalog"
 import { registerCatalogExtraRoutes } from "./routes/catalog-extra"
@@ -51,6 +52,8 @@ app.use(
 )
 app.use(express.json({ limit: "2mb" }))
 app.use(cookieParser())
+// Cola sin conexión: una operación reenviada con la misma clave no se repite.
+app.use(offlineReplay)
 
 app.get("/api/healthz", (_req, res) => {
   res.json({
