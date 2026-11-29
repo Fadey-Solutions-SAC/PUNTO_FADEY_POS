@@ -190,6 +190,13 @@ function nthSunday(year: number, month: number, n: number) {
   return new Date(year, month, 1 + offset + (n - 1) * 7)
 }
 
+/** Enésimo día de la semana del mes (dow: 0 = domingo). */
+function nthWeekday(year: number, month: number, dow: number, n: number) {
+  const first = new Date(year, month, 1)
+  const offset = (dow - first.getDay() + 7) % 7
+  return new Date(year, month, 1 + offset + (n - 1) * 7)
+}
+
 function calendar(year: number): Holiday[] {
   const e = easter(year)
   const d = (m: number, day: number) => new Date(year, m - 1, day)
@@ -219,6 +226,8 @@ function calendar(year: number): Holiday[] {
     { date: d(7, 15), name: "Gratificación de julio (más consumo por Fiestas Patrias)", kind: "comercial" as const },
     { date: d(10, 31), name: "Día de la Canción Criolla / Halloween (golosinas, bebidas)", kind: "comercial" as const },
     { date: d(11, 15), name: "Depósito de CTS de noviembre", kind: "comercial" as const },
+    { date: new Date(nthWeekday(year, 10, 4, 4).getTime() + 24 * 60 * 60 * 1000), name: "Black Friday (ofertas en retail y centros comerciales)", kind: "comercial" as const },
+    { date: new Date(nthWeekday(year, 10, 4, 4).getTime() + 4 * 24 * 60 * 60 * 1000), name: "Cyber Monday (ventas online y promociones)", kind: "comercial" as const },
     { date: d(12, 15), name: "Gratificación de diciembre (campaña navideña: panetón, chocolate, bebidas)", kind: "comercial" as const },
     { date: d(12, 31), name: "Fin de año (bebidas, descartables, uvas)", kind: "comercial" as const },
   ]

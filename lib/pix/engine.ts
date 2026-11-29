@@ -14,8 +14,9 @@ import { fold, foldKeepNumbers, money, parsePeriod, searchTerms, type Period } f
 import { prisma } from "@/lib/db"
 import { templateRequest, textAction, type PixAction } from "@/lib/pix/actions"
 import { expertTopic, growthPlan, metrics, productInsight, topicScore } from "@/lib/pix/advisor"
-import { clearMisses, missesReport, pixAlerts, wantsClearMisses, wantsMisses } from "@/lib/pix/proactive"
+import { clearMisses, missesReport, pixAlerts, recordMiss, wantsClearMisses, wantsMisses } from "@/lib/pix/proactive"
 import { findHelp, helpKind, helpText, SCREEN } from "@/lib/pix/knowledge"
+import { fiscal, gapQuestion, objection, pricingQuestion, retailFaq } from "@/lib/pix/retail"
 
 export const ASSISTANT_NAME = "PIX"
 
@@ -143,7 +144,7 @@ const DENIED: Record<string, string> = {
 
 function detectIntent(m: string): Intent | null {
   if (/\b(venc|caduc|expir)/.test(m)) return "expiring"
-  if (/sin (movimiento|rotacion|ventas)|no (se )?(vende|venden|rota|rotan|salen|sale)\b|estancad|parados?\b|inmoviliz|dormid/.test(m)) return "dead_stock"
+  if (/hueso|huesos|sin (movimiento|rotacion|ventas)|no (se )?(vende|venden|rota|rotan|salen|sale)\b|estancad|parados?\b|inmoviliz|dormid/.test(m)) return "dead_stock"
   if (/\bque (debo|tengo que|deberia|hay que|me toca) (comprar|pedir|reponer)|sugerencia de compra|que (comprar|pedir|reponer)\b|lista de (compras|pedido)|\breponer\b|\breposicion\b|cuanto (debo |tengo que )?pedir/.test(m)) return "reorder"
   if (/margen|bajo (el )?costo|debajo del costo|perdiendo plata|pierdo (plata|dinero)|ganancia por producto/.test(m) && !/\bventas?\b.*\bmargen\b.*\b(hoy|semana|mes)\b/.test(m)) return "margins"
   if (/valor (del |de mi |total del )?(inventario|stock|almacen)|cuanto (vale|valen) (mi |el )?(inventario|stock|mercaderia)|inventario valorizado|capital en (stock|mercaderia)/.test(m)) return "inventory_value"
@@ -205,7 +206,7 @@ async function runIntent(ctx: TenantContext, intent: Intent, message: string, pe
     }
     case "dead_stock": {
       const n = m.match(/(\d{1,3})\s*dias/)
-      return data.deadStock(ctx, n ? Math.min(365, Number(n[1])) : 30)
+      return data.deadStock(ctx, n ? Math.min(365, Number(n[1])) : /hueso/.test(m) ? 60 : 30)
     }
     case "reorder":
       return data.reorderSuggestion(ctx)
@@ -339,7 +340,7 @@ function helpReply(ctx: TenantContext, text: string, strict: boolean): PixReply 
     if (!hit.allowed) {
       return { reply: `**${f.title}** — ${f.what}${NL}${NL}Tu usuario (${ROLE_LABEL[ctx.role]}) no tiene permiso para usarla. Si la necesitas, pídeselo al dueño o al administrador en Configuración → Usuarios y permisos.`, links: [], suggestions: [], source: `help_denied:${f.id}` }
     }
-    return { reply: helpText(f, helpKind(text)), links: [{ label: `Ir a ${SCREEN[f.href] ?? f.title}`, href: f.href }], suggestions: [], source: `help:${f.id}` }
+    return { reply: `${helpText(f, helpKind(text))}${NL}${NL}¿Te quedó claro o te explico otro paso?`, links: [{ label: `Ir a ${SCREEN[f.href] ?? f.title}`, href: f.href }], suggestions: [], source: `help:${f.id}` }
   }
   if (guide && !strict) {
     if (!guide.allowed) return { reply: `Ese módulo (${guide.guide.title}) no está habilitado para tu usuario (${ROLE_LABEL[ctx.role]}). Pídeselo al dueño o al administrador si lo necesitas.`, links: [], suggestions: [], source: `guide_denied:${guide.guide.id}` }
@@ -401,6 +402,13 @@ export async function answer(ctx: TenantContext, message: string): Promise<PixRe
   }
 
   // Cambios en el sistema (siempre con confirmación) y entrega de plantillas.
+  // Asesor de operaciones retail: precios del sistema, funciones que no existen, objeciones, normativa y FAQ.
+  const retail = pricingQuestion(m) ?? objection(m) ?? fiscal(m) ?? (await gapQuestion(ctx, m, text)) ?? (await retailFaq(ctx, m))
+  if (retail) {
+    if (retail.source === "retail_pricing") await recordMiss(ctx, `[PEDIDO DE COTIZACIÓN] ${text}`).catch(() => undefined)
+    return { reply: retail.text, links: retail.links, kpis: retail.kpis, suggestions: [], source: retail.source }
+  }
+
   const change = await textAction(ctx, text, foldKeepNumbers(text))
   if (change) return { ...change, suggestions: change.suggestions ?? [] }
   const template = templateRequest(ctx, m)
@@ -458,7 +466,7 @@ ${topic?.text ?? ""}`, links: topic?.links ?? [], suggestions: [], source: "grow
   const topic = topicScore(m)
   if (topic && wantsAdvice(m) && !mentionsSystem(m)) {
     const r = await expertTopic(ctx, m)
-    if (r) return { reply: r.text, links: r.links, kpis: r.kpis, suggestions: [], source: `expert:${topic.topic.id}` }
+    if (r) return { reply: `${r.text}${NL}${NL}¿Lo aterrizamos con tus números? Pídeme «¿cómo hago crecer mi negocio?».`, links: r.links, kpis: r.kpis, suggestions: [], source: `expert:${topic.topic.id}` }
   }
   if (wantsInsight(m) && /mas vendid|estrella|top/.test(m)) {
     const best = (await metrics(ctx)).products[0]
@@ -492,7 +500,7 @@ ${topic?.text ?? ""}`, links: topic?.links ?? [], suggestions: [], source: "grow
   }
 
   if (/quien (eres|te (creo|hizo|desarrollo|programo))|como te llamas|tu creador/.test(m)) {
-    return { reply: `Soy ${ASSISTANT_NAME}, la IA de Fadey Solutions dentro de Punto Fadey. Trabajo dentro del sistema de ${ctx.businessName} y solo con los datos de este negocio.`, links: [], suggestions: [], source: "origin" }
+    return { reply: `Soy ${ASSISTANT_NAME}, el asesor comercial y de operaciones retail de **PUNTO FADEY** (by FADEY Solutions). Trabajo dentro del sistema de ${ctx.businessName}, con sus datos: ventas, stock, caja, márgenes y rotación, y te ayudo a vender más y a operar sin quiebres de stock ni descuadres. ¿En qué te ayudo hoy?`, links: [], suggestions: [], source: "origin" }
   }
 
   if (wantsHelp(m)) {
