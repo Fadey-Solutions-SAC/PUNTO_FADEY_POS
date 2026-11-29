@@ -920,6 +920,8 @@ export function postInventoryAdjustment(input: {
   })
 }
 
+export type StockSheetDate = { productId: string; product: string; current: string; next: string; nextIso: string }
+
 export type StockSheetChange = {
   productId: string
   product: string
@@ -1010,8 +1012,8 @@ export async function uploadStockSheet<T extends boolean>(file: Blob, apply: T) 
     throw new Error(data.error || `Error ${res.status}`)
   }
   return data as T extends true
-    ? { applied: number; failed: string[]; errors: string[] }
-    : { rows: number; changes: StockSheetChange[]; errors: string[] }
+    ? { applied: number; datesApplied?: number; failed: string[]; errors: string[] }
+    : { rows: number; changes: StockSheetChange[]; dates?: StockSheetDate[]; errors: string[] }
 }
 
 export function getSuppliers() {

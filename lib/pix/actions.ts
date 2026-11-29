@@ -212,14 +212,15 @@ export async function previewFile(ctx: TenantContext, file: Buffer, fileName: st
   const read = await readStockSheet(ctx, file)
   const lines = [`**Plantilla de stock** «${fileName}» — ${read.rows} producto(s) revisados.`]
   if (read.changes.length) lines.push("", `**Ajustes (${read.changes.length}):**`, ...read.changes.slice(0, 12).map((c) => `- ${c.product} · ${c.warehouse}: ${c.current} → **${c.next}** ${c.unit} (${c.diff})`), read.changes.length > 12 ? `…y ${read.changes.length - 12} más.` : "")
+  if (read.dates.length) lines.push("", `**Fechas de vencimiento (${read.dates.length}):**`, ...read.dates.slice(0, 12).map((d) => `- ${d.product}: ${d.current} → **${d.next}**`), read.dates.length > 12 ? `…y ${read.dates.length - 12} más.` : "")
   if (read.errors.length) lines.push("", `**No se cargarán (${read.errors.length}):**`, ...read.errors.slice(0, 8).map((e) => `- ${e}`))
-  if (!read.changes.length) {
-    lines.push("", "Las cantidades son iguales al stock actual: no hay nada que ajustar.")
+  if (!read.changes.length && !read.dates.length) {
+    lines.push("", "Las cantidades y fechas son iguales a las del sistema: no hay nada que cambiar.")
     return { reply: lines.join("\n"), links: [], source: "stock_sheet_preview" }
   }
   lines.push("", "Cada ajuste queda en el kardex como «Ajuste por plantilla de stock». Pulsa **Aplicar cambios** para hacerlo, o Cancelar.")
   const id = keep(ctx, { kind, file, fileName })
-  return { reply: lines.filter((l, i, a) => l || a[i - 1]).join("\n"), links: [], source: "stock_sheet_preview", action: { id, label: `Aplicar ${read.changes.length} ajuste(s)` } }
+  return { reply: lines.filter((l, i, a) => l || a[i - 1]).join("\n"), links: [], source: "stock_sheet_preview", action: { id, label: `Aplicar ${read.changes.length + read.dates.length} cambio(s)` } }
 }
 
 /* ───────────── Crear y modificar productos escribiendo ───────────── */
@@ -347,7 +348,7 @@ export async function runAction(ctx: TenantContext, id: string, opts: { exclude?
   }
   if (entry.kind === "stock_sheet") {
     const result = await applyStockSheet(ctx, entry.file)
-    const lines = [`✅ Stock ajustado en **${result.applied}** producto(s)/almacén. Cada ajuste quedó en el kardex.`]
+    const lines = [`✅ Stock ajustado en **${result.applied}** producto(s)/almacén. Cada ajuste quedó en el kardex.${result.datesApplied ? ` Fechas de vencimiento guardadas: **${result.datesApplied}**.` : ""}`]
     if (result.failed.length) lines.push("", `No se pudieron ajustar (${result.failed.length}):`, ...result.failed.slice(0, 8).map((f) => `- ${f}`))
     return { reply: lines.join("\n"), links: [{ label: "Almacenes", href: "/inventario/almacenes" }], source: "stock_sheet_applied" }
   }

@@ -9,6 +9,7 @@ import {
   sendInventoryTransfer,
   uploadStockSheet,
   type StockSheetChange,
+  type StockSheetDate,
 } from "../api"
 
 type Data = Awaited<ReturnType<typeof getInventoryWarehouses>>
@@ -36,7 +37,7 @@ export function WarehousesPage() {
   // Ventanas emergentes: mover a otro almacén o ajustar el stock, sin salir de esta pantalla.
   const [dialog, setDialog] = useState<{ kind: "move" | "adjust"; productId: string } | null>(null)
   // Plantilla Excel de stock: archivo subido y su vista previa de cambios.
-  const [sheet, setSheet] = useState<{ file: File; rows: number; changes: StockSheetChange[]; errors: string[] } | null>(null)
+  const [sheet, setSheet] = useState<{ file: File; rows: number; changes: StockSheetChange[]; dates?: StockSheetDate[]; errors: string[] } | null>(null)
   const [sheetBusy, setSheetBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -86,7 +87,7 @@ export function WarehousesPage() {
     setSheetBusy(true)
     try {
       await downloadStockSheet()
-      setMessage("Plantilla descargada: cambia las cantidades de las columnas amarillas y súbela con «Subir plantilla»")
+      setMessage("Plantilla descargada: cambia las cantidades (columnas amarillas) o las fechas de vencimiento (columna roja «Vence») y súbela con «Subir plantilla»")
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo descargar")
     } finally {
@@ -339,20 +340,24 @@ function StockSheetDialog({
   onClose,
   onDone,
 }: {
-  sheet: { file: File; rows: number; changes: StockSheetChange[]; errors: string[] }
+  sheet: { file: File; rows: number; changes: StockSheetChange[]; dates?: StockSheetDate[]; errors: string[] }
   onClose: () => void
   onDone: (message: string, failed: string[]) => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const count = sheet.changes.length
+  const dates = sheet.dates ?? []
+  const count = sheet.changes.length + dates.length
 
   async function onApply() {
     setBusy(true)
     setError("")
     try {
       const result = await uploadStockSheet(sheet.file, true)
-      await onDone(`Plantilla aplicada: ${result.applied} ajuste(s) de stock guardados (quedan en el kardex)`, result.failed)
+      await onDone(
+        `Plantilla aplicada: ${result.applied} ajuste(s) de stock (quedan en el kardex)${result.datesApplied ? ` y ${result.datesApplied} fecha(s) de vencimiento` : ""}`,
+        result.failed,
+      )
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo aplicar")
       setBusy(false)
@@ -375,7 +380,7 @@ function StockSheetDialog({
           <div>
             <h2 className="text-lg font-semibold text-[var(--pf-navy)]">Plantilla de stock</h2>
             <p className="text-sm text-slate-500">
-              {sheet.file.name} · {sheet.rows} producto(s) leídos · {count ? `${count} cambio(s) de stock` : "sin cambios de stock"}
+              {sheet.file.name} · {sheet.rows} producto(s) leídos · {count ? `${sheet.changes.length} cambio(s) de stock · ${dates.length} fecha(s) de vencimiento` : "sin cambios"}
             </p>
           </div>
           <button type="button" className="text-sm text-slate-500 hover:text-slate-800" onClick={onClose} disabled={busy}>
@@ -392,7 +397,9 @@ function StockSheetDialog({
         ) : null}
 
         {count ? (
-          <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-slate-300">
+          <div className="min-h-0 flex-1 space-y-3 overflow-auto">
+            {sheet.changes.length ? (
+            <div className="rounded-xl border border-slate-300">
             <table className="w-full border-collapse text-left text-sm">
               <thead className="sticky top-0 bg-slate-800 text-white">
                 <tr>
@@ -421,10 +428,35 @@ function StockSheetDialog({
                 ))}
               </tbody>
             </table>
+            </div>
+            ) : null}
+            {dates.length ? (
+              <div className="rounded-xl border border-slate-300">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead className="sticky top-0 bg-red-700 text-white">
+                    <tr>
+                      <th className={`${cell} font-semibold`}>Producto</th>
+                      <th className={`${cell} text-center font-semibold`}>Vence ahora</th>
+                      <th className={`${cell} text-center font-semibold`}>Vence nuevo</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dates.map((item) => (
+                      <tr key={item.productId}>
+                        <td className={`${cell} font-semibold text-[var(--pf-navy)]`}>{item.product}</td>
+                        <td className={`${cell} text-center text-slate-500`}>{item.current}</td>
+                        <td className={`${cell} bg-red-50 text-center font-bold text-red-700`}>{item.next}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="px-2 py-1 text-[11px] text-slate-500">Todo el stock de cada producto queda con la fecha nueva.</p>
+              </div>
+            ) : null}
           </div>
         ) : (
           <p className="rounded-xl bg-slate-50 px-3 py-6 text-center text-sm text-slate-500">
-            Las cantidades son iguales al stock actual. Cambia las columnas amarillas «Stock …» y vuelve a subir la plantilla.
+            No hay cambios. Cambia las columnas amarillas «Stock …» o la columna roja «Vence» y vuelve a subir la plantilla.
           </p>
         )}
 
@@ -435,7 +467,7 @@ function StockSheetDialog({
           disabled={busy || !count}
           className="h-12 w-full rounded-xl bg-[var(--pf-accent)] text-sm font-semibold text-white shadow-sm disabled:opacity-50"
         >
-          {busy ? "Guardando…" : `Aplicar ${count} ajuste(s) de stock`}
+          {busy ? "Guardando…" : `Aplicar ${count} cambio(s)`}
         </button>
       </div>
     </div>

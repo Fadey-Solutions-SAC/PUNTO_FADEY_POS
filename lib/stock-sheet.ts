@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs"
 import { prisma } from "@/lib/db"
 import { AppError } from "@/lib/errors"
-import { setStock } from "@/lib/inventory"
+import { correctExpiryGroups, setStock } from "@/lib/inventory"
 import { formatMoney, formatQty, toQtyInt } from "@/lib/money"
 import { assertCan } from "@/lib/roles"
 import type { TenantContext } from "@/lib/types"
@@ -10,10 +10,48 @@ import type { TenantContext } from "@/lib/types"
  * Plantilla Excel de stock (Almacenes): se descarga con los productos tal como se ven en Almacenes,
  * el usuario cambia las cantidades de las columnas "Stock <almacén>" y la vuelve a subir.
  * Al subir se compara con el stock actual y solo se ajusta lo que cambió (movimiento ADJUST en el kardex).
+ * Columna «Vence»: fecha de vencimiento del producto; si se cambia, todo su stock queda con esa fecha.
  */
 
 const STOCK_PREFIX = "Stock "
 const ID_HEADER = "ID (no modificar)"
+const EXPIRY_HEADER = "Vence (dd/mm/aaaa)"
+
+/** Fecha de un lote → "aaaa-mm-dd" (las fechas se guardan a medianoche local). */
+function isoDay(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+}
+
+function dayLabel(iso: string) {
+  const [y, m, d] = iso.split("-")
+  return `${d}/${m}/${y}`
+}
+
+/** Celda de fecha del Excel (fecha real o texto dd/mm/aaaa, d-m-aa, aaaa-mm-dd) → "aaaa-mm-dd", "" si vacía, null si no se entiende. */
+function readDay(value: ExcelJS.CellValue): string | null {
+  if (value == null || value === "") return ""
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null
+    return `${value.getUTCFullYear()}-${String(value.getUTCMonth() + 1).padStart(2, "0")}-${String(value.getUTCDate()).padStart(2, "0")}`
+  }
+  if (typeof value === "object" && "result" in value) return readDay((value as { result?: ExcelJS.CellValue }).result ?? null)
+  if (typeof value === "number") {
+    // Número de serie de Excel (días desde 1899-12-30).
+    const date = new Date(Date.UTC(1899, 11, 30) + Math.round(value) * 86_400_000)
+    return readDay(date)
+  }
+  const text = cellText(value).trim()
+  if (!text) return ""
+  let y: number, m: number, d: number
+  const iso = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(text)
+  const dmy = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/.exec(text)
+  if (iso) [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])]
+  else if (dmy) [d, m, y] = [Number(dmy[1]), Number(dmy[2]), Number(dmy[3]) < 100 ? 2000 + Number(dmy[3]) : Number(dmy[3])]
+  else return null
+  const date = new Date(Date.UTC(y, m - 1, d))
+  if (date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d || y < 2000 || y > 2100) return null
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`
+}
 export const STOCK_SHEET_REASON = "Ajuste por plantilla de stock"
 
 async function sheetData(ctx: TenantContext) {
@@ -27,12 +65,20 @@ async function sheetData(ctx: TenantContext) {
     include: { brand: true, baseUnit: true, balances: { select: { warehouseId: true, quantity: true } } },
     orderBy: { name: "asc" },
   })
-  return { warehouses, products }
+  // Fecha de vencimiento más próxima de cada producto (lotes con stock).
+  const lots = await prisma.lot.findMany({
+    where: { businessId: ctx.businessId, quantity: { gt: 0 }, expiresAt: { not: null } },
+    select: { productId: true, expiresAt: true },
+    orderBy: { expiresAt: "asc" },
+  })
+  const expiry = new Map<string, string>()
+  for (const lot of lots) if (lot.expiresAt && !expiry.has(lot.productId)) expiry.set(lot.productId, isoDay(lot.expiresAt))
+  return { warehouses, products, expiry }
 }
 
 export async function buildStockSheet(ctx: TenantContext) {
   assertCan(ctx, "adjust")
-  const { warehouses, products } = await sheetData(ctx)
+  const { warehouses, products, expiry } = await sheetData(ctx)
   const book = new ExcelJS.Workbook()
   book.creator = "Punto Fadey"
   const sheet = book.addWorksheet("Stock", { views: [{ state: "frozen", ySplit: 1 }] })
@@ -46,7 +92,8 @@ export async function buildStockSheet(ctx: TenantContext) {
     { header: "P. compra", width: 12 },
   ]
   const stockCols = warehouses.map((warehouse) => ({ header: `${STOCK_PREFIX}${warehouse.name}`, width: Math.max(14, warehouse.name.length + 8) }))
-  const columns = [...fixed, ...stockCols, { header: "Stock total", width: 12 }, { header: ID_HEADER, width: 28 }]
+  const columns = [...fixed, ...stockCols, { header: "Stock total", width: 12 }, { header: EXPIRY_HEADER, width: 14 }, { header: ID_HEADER, width: 28 }]
+  const expiryCol = lastStockIndex(fixed.length, stockCols.length) + 2
   sheet.columns = columns.map((column) => ({ header: column.header, width: column.width }))
 
   const firstStock = fixed.length + 1
@@ -62,6 +109,12 @@ export async function buildStockSheet(ctx: TenantContext) {
       formatMoney(product.costPrice, ctx.currency),
       ...warehouses.map((warehouse) => Number(formatQty(byWarehouse.get(warehouse.id) ?? 0))),
       null,
+      expiry.has(product.id)
+        ? (() => {
+            const [y, m, d] = expiry.get(product.id)!.split("-").map(Number)
+            return new Date(Date.UTC(y, m - 1, d))
+          })()
+        : null,
       product.id,
     ])
     const totalCell = row.getCell(lastStock + 1)
@@ -79,7 +132,7 @@ export async function buildStockSheet(ctx: TenantContext) {
       cell.border = { top: border, left: border, bottom: border, right: border }
       if (rowNumber === 1) {
         cell.font = { bold: true, color: { argb: "FFFFFFFF" } }
-        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: colNumber >= firstStock && colNumber <= lastStock ? "FF0D9488" : "FF1E293B" } }
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: colNumber >= firstStock && colNumber <= lastStock ? "FF0D9488" : colNumber === expiryCol ? "FFDC2626" : "FF1E293B" } }
         cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true }
         return
       }
@@ -90,15 +143,23 @@ export async function buildStockSheet(ctx: TenantContext) {
       } else if (colNumber === lastStock + 1) {
         cell.numFmt = "0.####"
         cell.font = { bold: true }
+      } else if (colNumber === expiryCol) {
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFEE2E2" } }
+        cell.numFmt = "dd/mm/yyyy"
+        cell.font = { bold: true, color: { argb: "FFB91C1C" } }
       } else if (colNumber === columns.length) {
         cell.font = { color: { argb: "FF94A3B8" }, size: 8 }
       }
-      if (colNumber >= 5 && colNumber !== 2 && colNumber !== 3) cell.alignment = { horizontal: colNumber === columns.length ? "left" : "right" }
+      if (colNumber >= 5 && colNumber !== 2 && colNumber !== 3) cell.alignment = { horizontal: colNumber === columns.length ? "left" : colNumber === expiryCol ? "center" : "right" }
     })
   })
   sheet.getRow(1).height = 30
   sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: columns.length } }
   return Buffer.from(await book.xlsx.writeBuffer())
+}
+
+function lastStockIndex(fixedCount: number, stockCount: number) {
+  return fixedCount + stockCount
 }
 
 function cellText(value: ExcelJS.CellValue): string {
@@ -111,6 +172,15 @@ function cellText(value: ExcelJS.CellValue): string {
     return ""
   }
   return String(value).trim()
+}
+
+export type StockSheetDate = {
+  productId: string
+  product: string
+  current: string
+  next: string
+  /** aaaa-mm-dd */
+  nextIso: string
 }
 
 export type StockSheetChange = {
@@ -135,7 +205,7 @@ export async function readStockSheet(ctx: TenantContext, file: Buffer) {
   }
   const sheet = book.worksheets[0]
   if (!sheet) throw new AppError("El archivo no tiene hojas")
-  const { warehouses, products } = await sheetData(ctx)
+  const { warehouses, products, expiry } = await sheetData(ctx)
   const byId = new Map(products.map((product) => [product.id, product]))
   const byName = new Map(products.map((product) => [product.name.trim().toUpperCase(), product]))
   const warehouseByName = new Map(warehouses.map((warehouse) => [warehouse.name.trim().toUpperCase(), warehouse]))
@@ -143,6 +213,7 @@ export async function readStockSheet(ctx: TenantContext, file: Buffer) {
   const header = sheet.getRow(1)
   let idCol = 0
   let nameCol = 0
+  let expiryCol = 0
   const stockCols: { col: number; warehouse: (typeof warehouses)[number] }[] = []
   const unknownWarehouses: string[] = []
   header.eachCell((cell, col) => {
@@ -150,16 +221,18 @@ export async function readStockSheet(ctx: TenantContext, file: Buffer) {
     const upper = text.toUpperCase()
     if (upper.startsWith("ID")) idCol = col
     else if (upper === "PRODUCTO") nameCol = col
+    else if (upper.startsWith("VENCE") || upper.startsWith("VENCIMIENTO")) expiryCol = col
     else if (upper.startsWith(STOCK_PREFIX.toUpperCase()) && upper !== "STOCK TOTAL") {
       const warehouse = warehouseByName.get(text.slice(STOCK_PREFIX.length).trim().toUpperCase())
       if (warehouse) stockCols.push({ col, warehouse })
       else unknownWarehouses.push(text)
     }
   })
-  if (!stockCols.length) throw new AppError("No encontré columnas de stock. Usa la plantilla descargada desde Almacenes.")
+  if (!stockCols.length && !expiryCol) throw new AppError("No encontré columnas de stock. Usa la plantilla descargada desde Almacenes.")
   if (!idCol && !nameCol) throw new AppError("No encontré la columna Producto ni la columna ID")
 
   const changes: StockSheetChange[] = []
+  const dates: StockSheetDate[] = []
   const errors: string[] = unknownWarehouses.map((name) => `Columna "${name}": ese almacén no existe, se ignoró`)
   let rows = 0
   sheet.eachRow((row, rowNumber) => {
@@ -172,6 +245,14 @@ export async function readStockSheet(ctx: TenantContext, file: Buffer) {
     if (!product) {
       errors.push(`Fila ${rowNumber}: no encontré el producto "${name || id}"`)
       return
+    }
+    if (expiryCol) {
+      const day = readDay(row.getCell(expiryCol).value)
+      if (day === null) errors.push(`Fila ${rowNumber} (${product.name}): la fecha de vencimiento no se entiende (usa dd/mm/aaaa)`)
+      else if (day && day !== expiry.get(product.id)) {
+        const current = expiry.get(product.id)
+        dates.push({ productId: product.id, product: product.name, current: current ? dayLabel(current) : "Sin fecha", next: dayLabel(day), nextIso: day })
+      }
     }
     const balances = new Map(product.balances.map((item) => [item.warehouseId, item.quantity]))
     for (const { col, warehouse } of stockCols) {
@@ -207,7 +288,7 @@ export async function readStockSheet(ctx: TenantContext, file: Buffer) {
       })
     }
   })
-  return { rows, changes, errors }
+  return { rows, changes, dates, errors }
 }
 
 /** Aplica los cambios de la plantilla: un ajuste por producto y almacén. Los que fallan se informan y no detienen al resto. */
@@ -232,5 +313,28 @@ export async function applyStockSheet(ctx: TenantContext, file: Buffer) {
       failed.push(`${change.product} (${change.warehouse}): ${error instanceof Error ? error.message : "no se pudo ajustar"}`)
     }
   }
-  return { applied, failed, errors: read.errors }
+  // Fechas de vencimiento: después de ajustar el stock, todo el stock de cada almacén queda con la fecha nueva.
+  let datesApplied = 0
+  for (const item of read.dates) {
+    const balances = await prisma.stockBalance.findMany({
+      where: { businessId: ctx.businessId, productId: item.productId, quantity: { gt: 0 } },
+      include: { warehouse: { select: { name: true } } },
+    })
+    if (!balances.length) {
+      failed.push(`${item.product}: sin stock, la fecha se registra al recibir la compra`)
+      continue
+    }
+    try {
+      for (const balance of balances) {
+        await correctExpiryGroups(
+          { ...ctx, warehouseId: balance.warehouseId, warehouseName: balance.warehouse.name },
+          { productId: item.productId, lots: [{ expiresAt: item.nextIso, quantity: formatQty(balance.quantity) }] },
+        )
+      }
+      datesApplied++
+    } catch (error) {
+      failed.push(`${item.product} (vencimiento): ${error instanceof Error ? error.message : "no se pudo guardar"}`)
+    }
+  }
+  return { applied, datesApplied, failed, errors: read.errors }
 }
