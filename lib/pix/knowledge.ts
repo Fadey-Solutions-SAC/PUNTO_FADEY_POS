@@ -578,7 +578,7 @@ export const FEATURES: Feature[] = [
     permission: "settings",
     keywords: ["ticketera", "impresora", "imprimir", "no imprime", "asistente de impresion", "fadey impresion", "papel 80mm", "58mm", "certificado digital", "clave sol", "usuario sol", "configurar sunat", "asistente local"],
     what: "Conecta la ticketera (USB o red) y los datos SUNAT (usuario y clave SOL, certificado .pfx) del asistente local que imprime y emite boletas y facturas.",
-    how: ["Instala y abre el asistente (Fadey Impresión / Resto FADEY) en la PC.", "Configuración → **Impresión y SUNAT**: elige la ticketera, el ancho del papel (58/80 mm) y completa los datos SUNAT."],
+    how: ["Instala y abre el asistente (Fadey Impresión / Resto FADEY) en la PC.", "Configuración → **Impresión y SUNAT**: elige la ticketera, el ancho del papel (58, 72 u 80 mm) y completa los datos SUNAT."],
     tips: ["Si dice «en espera (sin usuarios en el sistema)», usa «Reintentar servicio de impresión» en el ícono junto al reloj."],
   },
   {

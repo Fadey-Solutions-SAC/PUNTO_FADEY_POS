@@ -1,5 +1,5 @@
 import type { Express } from "express"
-import { saleTicket } from "../../lib/ticket-data"
+import { paperWidth, saleTicket } from "../../lib/ticket-data"
 import { randomUUID } from "node:crypto"
 import { currentSession } from "../../lib/cash"
 import { errorMessage } from "../../lib/errors"
@@ -553,7 +553,7 @@ export function registerSalesRoutes(app: Express) {
     try {
       const ctx = req.tenant!
       const { sale, data: ticket, logo } = await saleTicket(ctx, String(req.params.id))
-      const width = Number(req.query.width ?? 58)
+      const width = paperWidth(req.query.width)
       res.json({
         saleId: sale.id,
         brand: ticket.businessName,
@@ -563,7 +563,7 @@ export function registerSalesRoutes(app: Express) {
         subtotal: formatMoney(sale.subtotal, ctx.currency),
         discount: formatMoney(sale.discount, ctx.currency),
         total: formatMoney(sale.total, ctx.currency),
-        text: buildTicketText(ticket, Number.isFinite(width) ? width : 58),
+        text: buildTicketText(ticket, width),
         lines: ticket.lines.map((line) => ({
           description: line.description,
           quantityLabel: formatQty(line.quantity),

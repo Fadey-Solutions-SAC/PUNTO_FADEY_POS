@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import {
   getBilling,
   getBillingConfig,
-  getSaleTicket,
+  getDocumentTicket,
   issueBillingDocument,
   saveBillingConfig,
   saveBillingSeries,
@@ -12,6 +12,7 @@ import {
 } from "../api"
 import { DocumentLookup } from "../components/DocumentLookup"
 import { emitDocument, printDocumentTicket } from "../assistant"
+import { printTicketInBrowser } from "../lib/browser-print"
 import { readPrefs } from "../lib/local-assistant"
 
 type Data = Awaited<ReturnType<typeof getBilling>>
@@ -23,27 +24,6 @@ const STATUS_STYLE: Record<string, string> = {
   ACCEPTED: "bg-emerald-50 text-emerald-700",
   REJECTED: "bg-red-50 text-red-700",
   ERROR: "bg-red-50 text-red-700",
-}
-
-function printText(title: string, text: string) {
-  const frame = document.createElement("iframe")
-  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0"
-  document.body.appendChild(frame)
-  const doc = frame.contentDocument
-  if (!doc || !frame.contentWindow) return frame.remove()
-  doc.open()
-  doc.write(
-    `<!doctype html><html><head><title>${title}</title><style>@page{margin:4mm}body{font-family:ui-monospace,Consolas,monospace;margin:0;font-size:12px}.t{white-space:pre;display:table;margin:0 auto}</style></head><body><div class="t">${text
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")}</div></body></html>`,
-  )
-  doc.close()
-  const win = frame.contentWindow
-  window.setTimeout(() => {
-    win.focus()
-    win.print()
-    window.setTimeout(() => frame.remove(), 1000)
-  }, 50)
 }
 
 export function BillingPage() {
@@ -100,18 +80,10 @@ export function BillingPage() {
   async function onPrint(doc: Doc) {
     if (!doc.saleId) return
     try {
-      const ticket = await getSaleTicket(doc.saleId)
-      const header = [
-        config?.businessName ?? "",
-        config?.taxId ? `RUC ${config.taxId}` : "",
-        doc.label.toUpperCase(),
-        `Cliente: ${doc.customerName}`,
-        doc.status === "ACCEPTED" ? "Aceptado por SUNAT" : "REPRESENTACIÓN SIN CDR · NO ACEPTADO AÚN",
-        "--------------------------------",
-      ]
-        .filter(Boolean)
-        .join("\n")
-      printText(doc.label, `${header}\n${ticket.text}`)
+      // El mismo texto del comprobante que va a la ticketera (cabecera, RUC, IGV, hash), al ancho configurado.
+      const width = readPrefs().paperWidth
+      const ticket = await getDocumentTicket(doc.id, width)
+      printTicketInBrowser(ticket.text, { title: doc.label, paperWidth: width })
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo imprimir")
     }

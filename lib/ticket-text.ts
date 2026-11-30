@@ -1,6 +1,7 @@
 import { D } from "@/lib/money"
 
-export const PAPER_CHARS: Record<number, number> = { 58: 32, 80: 48 }
+/** Columnas por ancho de papel (fuente A de la ticketera). 72 mm = 42, igual que el asistente de impresión. */
+export const PAPER_CHARS: Record<number, number> = { 58: 32, 72: 42, 80: 48 }
 
 export function paperChars(width: number) {
   return PAPER_CHARS[width] ?? 48
@@ -124,11 +125,16 @@ function itemRows(description: string, quantity: string, unit: string, total: st
   const descCol = Math.max(8, w - qtyCol - priceCol - totalCol)
   const desc = wrap(description, descCol)
   const rows: string[] = []
+  const amounts = unit.padStart(priceCol) + total.padStart(totalCol)
+  // Importes muy grandes que no entran en su columna: precio e importe van en una línea propia, alineados a la derecha.
+  const fits = unit.length < priceCol && total.length < totalCol
   desc.forEach((text, index) => {
     if (index === 0) {
-      rows.push(quantity.slice(0, qtyCol - 1).padEnd(qtyCol) + text.padEnd(descCol) + unit.padStart(priceCol) + total.padStart(totalCol))
+      const head = quantity.slice(0, qtyCol - 1).padEnd(qtyCol) + text
+      rows.push(fits ? head.padEnd(qtyCol + descCol) + amounts : head)
     } else rows.push(" ".repeat(qtyCol) + text)
   })
+  if (!fits) rows.push(pair("", `${unit} ${total}`, w))
   return rows
 }
 

@@ -10,8 +10,12 @@ import { getSale } from "@/lib/sales"
 import { buildTicketText, type TicketSale } from "@/lib/ticket-text"
 import type { TenantContext } from "@/lib/types"
 
-export function paperWidth(value: unknown) {
-  return Number(value) === 58 ? 58 : 80
+/** Ancho de papel admitido por la ticketera: 58, 72 u 80 mm (75 = 72, como lo guarda el asistente). */
+export function paperWidth(value: unknown): 58 | 72 | 80 {
+  const n = Number(value)
+  if (n === 58) return 58
+  if (n === 72 || n === 75) return 72
+  return 80
 }
 
 export async function saleTicket(ctx: TenantContext, saleId: string) {

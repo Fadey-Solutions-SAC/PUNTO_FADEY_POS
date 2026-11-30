@@ -13,13 +13,39 @@ export const ASSISTANT_DOWNLOAD_URL =
 export const ASSISTANT_HELP =
   "No se encontró el asistente en esta PC. Si el ícono de Resto FADEY junto al reloj dice «en espera», haz clic derecho sobre él y elige «Reintentar servicio de impresión»."
 
-export type PrintPrefs = { autoPrint: boolean; paperWidth: 58 | 80 }
+/** Anchos de papel de ticketera que maneja Punto Fadey. */
+export type PaperWidth = 58 | 72 | 80
+export const PAPER_OPTIONS: { value: PaperWidth; label: string }[] = [
+  { value: 80, label: "80 mm" },
+  { value: 72, label: "72 mm" },
+  { value: 58, label: "58 mm" },
+]
+/** Columnas por línea: las mismas del servidor (lib/ticket-text) y del asistente. */
+export const PAPER_CHARS: Record<PaperWidth, number> = { 58: 32, 72: 42, 80: 48 }
+
+/** Normaliza cualquier valor guardado. El asistente guarda 72 mm como 75 (su ancho de 42 columnas). */
+export function toPaperWidth(value: unknown): PaperWidth {
+  const n = Number(value)
+  if (n === 58) return 58
+  if (n === 72 || n === 75) return 72
+  return 80
+}
+
+/**
+ * El asistente (Resto Fadey) solo conserva 50, 58, 75 u 80 en su configuración: cualquier otro valor lo vuelve 80.
+ * 72 mm se guarda como 75, que allí también son 42 columnas y logo de 512 puntos.
+ */
+function assistantConfigWidth(width: PaperWidth) {
+  return width === 72 ? 75 : width
+}
+
+export type PrintPrefs = { autoPrint: boolean; paperWidth: PaperWidth }
 
 export type PrintPayload = {
   text: string
   preformatted: true
-  paperWidth: 58 | 80
-  anchoPapel: 58 | 80
+  paperWidth: PaperWidth
+  anchoPapel: PaperWidth
   restaurantBrand?: string
   logoUrl?: string
   footerImageUrl?: string
@@ -29,14 +55,24 @@ export type PrintPayload = {
 export function readPrefs(): PrintPrefs {
   try {
     const raw = JSON.parse(window.localStorage.getItem(PREFS_KEY) ?? "{}") as Partial<PrintPrefs>
-    return { autoPrint: raw.autoPrint !== false, paperWidth: raw.paperWidth === 58 ? 58 : 80 }
+    return { autoPrint: raw.autoPrint !== false, paperWidth: toPaperWidth(raw.paperWidth ?? 80) }
   } catch {
     return { autoPrint: true, paperWidth: 80 }
   }
 }
 
 export function savePrefs(prefs: PrintPrefs) {
-  window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
+  try {
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
+  } catch {
+    /* almacenamiento bloqueado: se usa el valor por defecto */
+  }
+}
+
+/** Guarda solo el ancho (para que la vista previa y «Imprimir en esta PC» usen el mismo que la ticketera). */
+function rememberPaperWidth(width: PaperWidth) {
+  const prefs = readPrefs()
+  if (prefs.paperWidth !== width) savePrefs({ ...prefs, paperWidth: width })
 }
 
 export function savedOrigin() {
@@ -146,18 +182,20 @@ export async function readCashierPrinter() {
   const all = await readPrintingConfig()
   const own = configured(all[PRINT_MODULE])
   const cfg = (own ? all[PRINT_MODULE] : all[FALLBACK_MODULE]) ?? {}
+  if ((cfg.anchoPapel ?? cfg.paperWidth) != null) rememberPaperWidth(toPaperWidth(cfg.anchoPapel ?? cfg.paperWidth))
   return {
     tipo: cfg.tipo === "red" ? "red" : "usb",
     nombre: cfg.nombre ?? "",
     ip: cfg.ip ?? "",
     puerto: cfg.puerto ?? 9100,
-    paperWidth: (cfg.anchoPapel ?? cfg.paperWidth) === 58 ? 58 : 80,
+    paperWidth: toPaperWidth(cfg.anchoPapel ?? cfg.paperWidth ?? readPrefs().paperWidth),
     /** false = todavía usa la impresora de caja de Resto Fadey. */
     own,
   } as const
 }
 
-export async function saveCashierPrinter(input: { tipo: "usb" | "red"; nombre: string; ip: string; puerto: number; paperWidth: 58 | 80 }) {
+export async function saveCashierPrinter(input: { tipo: "usb" | "red"; nombre: string; ip: string; puerto: number; paperWidth: PaperWidth }) {
+  const width = assistantConfigWidth(input.paperWidth)
   // Solo se envía el módulo «punto»: el asistente lo une a lo existente sin tocar caja/cocina/bar de Resto.
   await send("/api/printing/config", {
     method: "PUT",
@@ -167,8 +205,8 @@ export async function saveCashierPrinter(input: { tipo: "usb" | "red"; nombre: s
         nombre: input.nombre,
         ip: input.ip,
         puerto: input.puerto || 9100,
-        paperWidth: input.paperWidth,
-        anchoPapel: input.paperWidth,
+        paperWidth: width,
+        anchoPapel: width,
         autoPrint: true,
         confirmPrint: false,
       },
@@ -190,20 +228,27 @@ function absolute(url: string | null | undefined) {
   return new URL(url, window.location.origin).toString()
 }
 
-/** Ancho del papel de la ticketera configurada en el asistente (58 u 80 mm); si no responde, el guardado aquí. */
-export async function printerPaperWidth(): Promise<58 | 80> {
+/** Ancho del papel de la ticketera configurada en el asistente (58, 72 u 80 mm); si no responde, el guardado aquí. */
+export async function printerPaperWidth(): Promise<PaperWidth> {
   try {
     const all = await readPrintingConfig()
     const cfg = configured(all[PRINT_MODULE]) ? all[PRINT_MODULE] : all[FALLBACK_MODULE]
-    const width = cfg?.anchoPapel ?? cfg?.paperWidth
-    if (width === 58 || width === 80) return width
+    const raw = cfg?.anchoPapel ?? cfg?.paperWidth
+    if (raw != null) {
+      const width = toPaperWidth(raw)
+      rememberPaperWidth(width)
+      return width
+    }
   } catch {
     /* sin asistente: se usa la preferencia */
   }
   return readPrefs().paperWidth
 }
 
-export async function printText(text: string, options: { brand?: string; logo?: string | null; qrDataUrl?: string; paperWidth?: 58 | 80 } = {}) {
+/** Ancho máximo del QR al pie, en puntos (8 puntos = 1 mm). */
+const QR_DOTS: Record<PaperWidth, number> = { 58: 240, 72: 288, 80: 320 }
+
+export async function printText(text: string, options: { brand?: string; logo?: string | null; qrDataUrl?: string; paperWidth?: PaperWidth } = {}) {
   const width = options.paperWidth ?? readPrefs().paperWidth
   const payload: PrintPayload = {
     text,
@@ -212,7 +257,7 @@ export async function printText(text: string, options: { brand?: string; logo?: 
     anchoPapel: width,
     restaurantBrand: options.brand,
     logoUrl: absolute(options.logo),
-    ...(options.qrDataUrl ? { footerImageUrl: options.qrDataUrl, footerImageMaxDots: width === 58 ? 240 : 320 } : {}),
+    ...(options.qrDataUrl ? { footerImageUrl: options.qrDataUrl, footerImageMaxDots: QR_DOTS[width] } : {}),
   }
   await send(`/api/printing/print/${await activeModule()}`, { method: "POST", body: JSON.stringify(payload) }, 30000)
 }

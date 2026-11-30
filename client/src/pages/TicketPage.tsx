@@ -2,6 +2,8 @@ import { useEffect, useState } from "react"
 import { Link, useLocation, useParams } from "react-router-dom"
 import { getSaleTicket } from "../api"
 import { printDocumentTicket, printSaleTicket } from "../assistant"
+import { printTicketInBrowser } from "../lib/browser-print"
+import { readPrefs } from "../lib/local-assistant"
 
 export function TicketPage() {
   const { saleId = "" } = useParams()
@@ -37,7 +39,8 @@ export function TicketPage() {
 
   useEffect(() => {
     if (!saleId) return
-    getSaleTicket(saleId)
+    // Mismo ancho que la ticketera (58, 72 u 80 mm), para que la vista previa sea lo que sale impreso.
+    getSaleTicket(saleId, readPrefs().paperWidth)
       .then((ticket) => {
         setText(ticket.text)
         setMeta({
@@ -51,27 +54,7 @@ export function TicketPage() {
   }, [saleId])
 
   function printTicket() {
-    // Un iframe oculto: window.open con "noopener" devuelve null y no imprimía.
-    const frame = document.createElement("iframe")
-    frame.setAttribute("aria-hidden", "true")
-    frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0"
-    document.body.appendChild(frame)
-    const doc = frame.contentDocument
-    if (!doc || !frame.contentWindow) {
-      frame.remove()
-      return
-    }
-    doc.open()
-    doc.write(`<!doctype html><html><head><title>Ticket ${meta?.code ?? ""}</title>
-<style>@page{margin:4mm}body{font-family:ui-monospace,Consolas,monospace;margin:0;font-size:12px}.t{white-space:pre;display:table;margin:0 auto}</style>
-</head><body><div class="t">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</div></body></html>`)
-    doc.close()
-    const win = frame.contentWindow
-    window.setTimeout(() => {
-      win.focus()
-      win.print()
-      window.setTimeout(() => frame.remove(), 1000)
-    }, 50)
+    printTicketInBrowser(text, { title: `Ticket ${meta?.code ?? ""}` })
   }
 
   if (error) {

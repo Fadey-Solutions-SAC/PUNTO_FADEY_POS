@@ -11,6 +11,8 @@ import {
   syncQueuedSales,
   type QueuedSale,
 } from "../offline"
+import { printTicketInBrowser } from "../lib/browser-print"
+import { PAPER_CHARS, readPrefs } from "../lib/local-assistant"
 
 function money(cents: number) {
   return (cents / 100).toFixed(2)
@@ -30,15 +32,20 @@ function useQueue() {
   return items
 }
 
+/** Ticket provisional al ancho de la ticketera configurada (32, 42 o 48 columnas). */
 function ticketText(sale: QueuedSale) {
-  const width = 32
+  const width = PAPER_CHARS[readPrefs().paperWidth]
   const line = "-".repeat(width)
-  const row = (left: string, right: string) => `${left}${" ".repeat(Math.max(1, width - left.length - right.length))}${right}`
+  const center = (text: string) => " ".repeat(Math.max(0, Math.floor((width - text.length) / 2))) + text.slice(0, width)
+  const row = (left: string, right: string) => {
+    const l = left.slice(0, Math.max(1, width - right.length - 1))
+    return `${l}${" ".repeat(Math.max(1, width - l.length - right.length))}${right}`
+  }
   const out = [
-    "VENTA SIN CONEXIÓN".padStart(25),
-    "(pendiente de envío)".padStart(26),
+    center("VENTA SIN CONEXIÓN"),
+    center("(pendiente de envío)"),
     line,
-    `Fecha: ${new Date(sale.createdAt).toLocaleString("es-PE")}`,
+    `Fecha: ${new Date(sale.createdAt).toLocaleString("es-PE")}`.slice(0, width),
     `Clave: ${sale.id.slice(0, 8).toUpperCase()}`,
     line,
   ]
@@ -51,29 +58,8 @@ function ticketText(sale: QueuedSale) {
   out.push(row("TOTAL", `${sale.currency === "PEN" ? "S/ " : ""}${money(sale.totalCents)}`))
   out.push(row("Recibido", money(sale.receivedCents)))
   if (sale.changeCents > 0) out.push(row("Vuelto", money(sale.changeCents)))
-  out.push(line, "Se registrará al volver internet.".padStart(32))
+  out.push(line, center("Se registrará al volver internet."))
   return out.join("\n")
-}
-
-function printText(text: string) {
-  const frame = document.createElement("iframe")
-  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0"
-  document.body.appendChild(frame)
-  const doc = frame.contentDocument
-  if (!doc || !frame.contentWindow) return frame.remove()
-  doc.open()
-  doc.write(
-    `<!doctype html><html><head><style>@page{margin:4mm}body{font-family:ui-monospace,Consolas,monospace;margin:0;font-size:12px}.t{white-space:pre;display:table;margin:0 auto}</style></head><body><div class="t">${text
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")}</div></body></html>`,
-  )
-  doc.close()
-  const win = frame.contentWindow
-  window.setTimeout(() => {
-    win.focus()
-    win.print()
-    window.setTimeout(() => frame.remove(), 1000)
-  }, 50)
 }
 
 /** Ticket provisional de una venta guardada en el equipo. */
@@ -114,7 +100,7 @@ export function OfflineTicketPage() {
         <div className="flex gap-2 text-sm">
           <button
             type="button"
-            onClick={() => printText(text)}
+            onClick={() => printTicketInBrowser(text, { title: "Venta sin conexión" })}
             className="h-11 rounded-xl border border-slate-200 bg-white px-4 font-medium text-[var(--pf-navy)] shadow-sm"
           >
             Imprimir

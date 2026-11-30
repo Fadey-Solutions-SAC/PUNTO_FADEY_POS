@@ -12,7 +12,7 @@ import {
 import { ASSISTANT_HELP, efactReachable, emitWithLocalBot, printerPaperWidth, printText } from "./lib/local-assistant"
 import { qrDataUrl } from "./lib/qr-image"
 
-// El ticket se arma con el ancho de la ticketera configurada (58 u 80 mm) para que salga centrado en cualquiera.
+// El ticket se arma con el ancho de la ticketera configurada (58, 72 u 80 mm) para que salga centrado en cualquiera.
 export async function printSaleTicket(saleId: string) {
   const paperWidth = await printerPaperWidth()
   const ticket = await getSaleTicket(saleId, paperWidth)

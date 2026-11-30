@@ -3,6 +3,8 @@ import { getAssistantBilling, saveAssistantBilling, type AssistantBilling } from
 import {
   ASSISTANT_DOWNLOAD_URL,
   discover,
+  PAPER_OPTIONS,
+  type PaperWidth,
   efactReachable,
   listPrinters,
   printerStatus,
@@ -14,6 +16,7 @@ import {
   savePrefs,
   savedOrigin,
   testPrint,
+  toPaperWidth,
 } from "../lib/local-assistant"
 
 const input = "mt-1 h-11 w-full rounded-xl border border-slate-200 px-3 text-sm disabled:bg-slate-50"
@@ -48,7 +51,7 @@ function PrintingPanel() {
   const [nombre, setNombre] = useState("")
   const [ip, setIp] = useState("")
   const [puerto, setPuerto] = useState("9100")
-  const [paper, setPaper] = useState<58 | 80>(80)
+  const [paper, setPaper] = useState<PaperWidth>(() => readPrefs().paperWidth)
   const [autoPrint, setAutoPrint] = useState(true)
   const [efact, setEfact] = useState<boolean | null>(null)
   const [status, setStatus] = useState("")
@@ -205,9 +208,12 @@ function PrintingPanel() {
           </select>
         </Field>
         <Field label="Ancho del papel">
-          <select className={input} value={paper} onChange={(e) => setPaper(e.target.value === "58" ? 58 : 80)}>
-            <option value="80">80 mm</option>
-            <option value="58">58 mm</option>
+          <select className={input} value={paper} onChange={(e) => setPaper(toPaperWidth(e.target.value))}>
+            {PAPER_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
         </Field>
         {tipo === "usb" ? (
