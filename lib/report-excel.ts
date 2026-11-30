@@ -21,6 +21,8 @@ export const REPORT_CATALOG: Record<string, { title: string; groups: { id: strin
       { id: "marca", label: "Por marca" },
       { id: "pago", label: "Por medio de pago" },
       { id: "usuario", label: "Por usuario" },
+      { id: "hora", label: "Por hora" },
+      { id: "semana", label: "Por día de la semana" },
     ],
   },
   rentabilidad: {
@@ -53,6 +55,7 @@ export const REPORT_CATALOG: Record<string, { title: string; groups: { id: strin
       { id: "conteo_correccion", label: "Corrección de stock" },
       { id: "conteo_faltas", label: "Faltas y sobras" },
       { id: "vencimientos", label: "Productos a vencer" },
+      { id: "sin_movimiento", label: "Sin movimiento" },
     ],
   },
   caja: {
@@ -68,6 +71,7 @@ export const REPORT_CATALOG: Record<string, { title: string; groups: { id: strin
     groups: [
       { id: "compras", label: "Mejores clientes" },
       { id: "creditos", label: "Créditos" },
+      { id: "antiguedad", label: "Deudas por antigüedad" },
     ],
   },
 }

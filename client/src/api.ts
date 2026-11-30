@@ -1167,25 +1167,36 @@ export type ReportData = {
   chartTitle: string
   chartKind: "time" | "rank"
   chartMoney: boolean
-  kpis: { label: string; value: string; tone: ReportTone; hint?: string }[]
+  /** previous / delta: el mismo indicador en el período anterior y la variación en %. */
+  kpis: { label: string; value: string; tone: ReportTone; hint?: string; previous?: string; delta?: number | null }[]
   columns: string[]
   numeric: number[]
   rows: string[][]
   footer?: string[]
   chart: { label: string; value: number; text: string }[]
   empty: string
+  /** Período con el que se comparan los indicadores (p. ej. "01/10/2026 al 31/10/2026"). */
+  comparedTo?: string
 }
 
-export function getReport(params: {
-  area: string
-  grupo: string
-  desde?: string
-  hasta?: string
-}) {
+/** Filtros extra: caja, usuario (vendedor), marca y días (productos sin movimiento). */
+export type ReportFilters = { caja?: string; usuario?: string; marca?: string; dias?: string }
+
+export function reportQuery(params: { area: string; grupo: string; desde?: string; hasta?: string } & ReportFilters) {
   const query = new URLSearchParams({ area: params.area, grupo: params.grupo })
-  if (params.desde) query.set("desde", params.desde)
-  if (params.hasta) query.set("hasta", params.hasta)
-  return request<ReportData>(`/api/reports?${query}`)
+  for (const key of ["desde", "hasta", "caja", "usuario", "marca", "dias"] as const) {
+    const value = params[key]
+    if (value) query.set(key, value)
+  }
+  return query
+}
+
+export function getReport(params: { area: string; grupo: string; desde?: string; hasta?: string } & ReportFilters) {
+  return request<ReportData>(`/api/reports?${reportQuery(params)}`)
+}
+
+export function getReportOptions() {
+  return request<{ registers: { id: string; name: string }[]; users: { id: string; name: string }[]; brands: { id: string; name: string }[] }>("/api/reports/options")
 }
 
 export function getSettings() {

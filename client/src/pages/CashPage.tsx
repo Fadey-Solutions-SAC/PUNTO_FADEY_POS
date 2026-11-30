@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom"
-import { enterCash, type CashStatus } from "../api"
+import { downloadStockSheet as downloadFile, enterCash, type CashStatus } from "../api"
 import { addCashMovementOffline, getCashStatusOffline, openCashOffline } from "../offline-actions"
+
+/** Resumen del día de hoy en Excel (ventas, medios de pago, horas, utilidad, movimientos y cierres). */
+function downloadDaySummary() {
+  const today = new Date()
+  const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
+  return downloadFile(`/api/reports/excel?area=dia&desde=${iso}&hasta=${iso}`)
+}
 
 /** mode: Ingreso de caja o Egreso de caja (módulos del menú); sin mode, la caja con ambos. */
 export function CashPage({ mode }: { mode?: "INCOME" | "EXPENSE" } = {}) {
@@ -12,6 +19,19 @@ export function CashPage({ mode }: { mode?: "INCOME" | "EXPENSE" } = {}) {
   const [amount, setAmount] = useState("")
   const [reason, setReason] = useState("")
   const [notice, setNotice] = useState("")
+  const [summaryBusy, setSummaryBusy] = useState(false)
+
+  async function onDaySummary() {
+    setSummaryBusy(true)
+    setError("")
+    try {
+      await downloadDaySummary()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo descargar el resumen")
+    } finally {
+      setSummaryBusy(false)
+    }
+  }
 
   const reload = useCallback(async () => {
     setData(await getCashStatusOffline())
@@ -90,6 +110,17 @@ export function CashPage({ mode }: { mode?: "INCOME" | "EXPENSE" } = {}) {
                 Ir a vender
               </Link>
             </>
+          ) : null}
+          {!mode ? (
+            <button
+              type="button"
+              disabled={summaryBusy}
+              onClick={() => void onDaySummary()}
+              title="Ventas, medios de pago, horas, utilidad, movimientos y cierres de hoy en un Excel"
+              className="inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 font-semibold text-emerald-700 shadow-sm hover:bg-emerald-100 disabled:opacity-60"
+            >
+              {summaryBusy ? "Preparando…" : "Resumen del día (Excel)"}
+            </button>
           ) : null}
         </div>
       </div>

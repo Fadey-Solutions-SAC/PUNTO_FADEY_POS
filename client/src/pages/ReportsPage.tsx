@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Boxes,
   ChevronLeft,
+  Filter,
+  Search,
+  X,
   ChevronRight,
   Download,
   FileSpreadsheet,
@@ -14,7 +20,7 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react"
-import { downloadStockSheet as downloadFile, getReport, type ReportData, type ReportTone } from "../api"
+import { downloadStockSheet as downloadFile, getReport, getReportOptions, reportQuery, type ReportData, type ReportTone } from "../api"
 import { PALETTE, tint } from "../colors"
 import { ExpiryCorrection } from "../components/ExpiryCorrection"
 
@@ -34,6 +40,8 @@ const GROUPS: Record<string, { id: string; label: string }[]> = {
     { id: "marca", label: "Por marca" },
     { id: "pago", label: "Por medio de pago" },
     { id: "usuario", label: "Por usuario" },
+    { id: "hora", label: "Por hora" },
+    { id: "semana", label: "Por día de la semana" },
   ],
   rentabilidad: [
     { id: "producto", label: "Por producto" },
@@ -57,6 +65,7 @@ const GROUPS: Record<string, { id: string; label: string }[]> = {
     { id: "conteo_correccion", label: "Corrección de stock" },
     { id: "conteo_faltas", label: "Faltas y sobras" },
     { id: "vencimientos", label: "Productos a vencer" },
+    { id: "sin_movimiento", label: "Sin movimiento" },
   ],
   caja: [
     { id: "medios", label: "Medios de pago" },
@@ -66,7 +75,22 @@ const GROUPS: Record<string, { id: string; label: string }[]> = {
   clientes: [
     { id: "compras", label: "Mejores clientes" },
     { id: "creditos", label: "Créditos" },
+    { id: "antiguedad", label: "Deudas por antigüedad" },
   ],
+}
+
+/** Informes que son una foto del momento: no usan las fechas. */
+const SNAPSHOT = new Set(["inventario/existencias", "inventario/vencimientos", "inventario/sin_movimiento", "clientes/creditos", "clientes/antiguedad"])
+
+/** Indicadores donde subir es malo (costos, gastos, deudas…): la flecha se pinta al revés. */
+const LOWER_IS_BETTER = /costo|egreso|gasto|merma|devoluc|anulad|faltante|vencid|por cobrar|por pagar|atrasad|parado|sin venta|floja/i
+
+/** Filtros por área: caja, vendedor y marca. */
+const FILTERS: Record<string, ("caja" | "usuario" | "marca")[]> = {
+  ventas: ["caja", "usuario", "marca"],
+  rentabilidad: ["caja", "usuario", "marca"],
+  caja: ["usuario"],
+  compras: ["usuario"],
 }
 
 const TONES: Record<ReportTone, string> = {
@@ -172,6 +196,27 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
   const [correcting, setCorrecting] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [downloading, setDownloading] = useState("")
+  // Filtros extra (en la dirección, para compartir el mismo informe) y sus opciones.
+  const filters = { caja: params.get("caja") ?? "", usuario: params.get("usuario") ?? "", marca: params.get("marca") ?? "", dias: params.get("dias") ?? "" }
+  const [options, setOptions] = useState<{ registers: { id: string; name: string }[]; users: { id: string; name: string }[]; brands: { id: string; name: string }[] } | null>(null)
+  const areaFilters = FILTERS[area] ?? []
+  const activeFilters = areaFilters.filter((key) => filters[key]).length
+  const snapshot = SNAPSHOT.has(`${area}/${grupo}`)
+  // Detalle: buscar y ordenar por columna.
+  const [search, setSearch] = useState("")
+  const [sort, setSort] = useState<{ column: number; dir: "asc" | "desc" } | null>(null)
+
+  useEffect(() => {
+    if (!areaFilters.length || options) return
+    getReportOptions()
+      .then(setOptions)
+      .catch(() => setOptions({ registers: [], users: [], brands: [] }))
+  }, [areaFilters.length, options])
+
+  useEffect(() => {
+    setSearch("")
+    setSort(null)
+  }, [area, grupo])
 
   // El informe elegido siempre a la vista en la fila de informes (Inventario tiene 10).
   useEffect(() => {
@@ -182,7 +227,8 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
     setDownloading(all ? "todo" : "uno")
     setError("")
     try {
-      const query = new URLSearchParams({ area, grupo, desde, hasta, ...(all ? { todo: "1" } : {}) })
+      const query = reportQuery({ area, grupo, desde, hasta, ...filters })
+      if (all) query.set("todo", "1")
       await downloadFile(`/api/reports/excel?${query.toString()}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo descargar")
@@ -192,8 +238,9 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
   }
 
   function update(patch: Record<string, string>) {
-    // En el área fija (Inventario) no se guarda «area» en la dirección.
-    const next = { area: fixedArea ? "" : area, grupo, desde, hasta, ...patch }
+    // En el área fija (Inventario) no se guarda «area» en la dirección. Al cambiar de área se limpian los filtros.
+    const keep = patch.area !== undefined && patch.area !== area ? {} : { caja: params.get("caja") ?? "", usuario: params.get("usuario") ?? "", marca: params.get("marca") ?? "", dias: params.get("dias") ?? "" }
+    const next = { area: fixedArea ? "" : area, grupo, desde, hasta, ...keep, ...patch }
     setParams(Object.fromEntries(Object.entries(next).filter(([, value]) => value)) as Record<string, string>)
   }
 
@@ -205,7 +252,7 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
     let cancelled = false
     setPending(true)
     setError("")
-    getReport({ area, grupo, desde, hasta })
+    getReport({ area, grupo, desde, hasta, ...filters })
       .then((data) => {
         if (!cancelled) setReport(data)
       })
@@ -218,7 +265,26 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
     return () => {
       cancelled = true
     }
-  }, [area, areaInfo, grupo, desde, hasta, reloadKey])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [area, areaInfo, grupo, desde, hasta, reloadKey, filters.caja, filters.usuario, filters.marca, filters.dias])
+
+  const visibleRows = useMemo(() => {
+    if (!report) return []
+    const term = search.trim().toLowerCase()
+    const list = report.rows.map((row, index) => ({ row, index })).filter(({ row }) => !term || row.some((cell) => cell.toLowerCase().includes(term)))
+    if (!sort) return list
+    const numeric = report.numeric.includes(sort.column)
+    const value = (cell: string) => {
+      const n = Number(cell.replace(/[^0-9.-]/g, ""))
+      return Number.isFinite(n) ? n : 0
+    }
+    return [...list].sort((a, b) => {
+      const x = a.row[sort.column] ?? ""
+      const y = b.row[sort.column] ?? ""
+      const order = numeric ? value(x) - value(y) : x.localeCompare(y, "es", { numeric: true })
+      return sort.dir === "asc" ? order : -order
+    })
+  }, [report, search, sort])
 
   if (!areaInfo) return null
 
@@ -293,7 +359,25 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
               </div>
             </div>
             <div className="flex flex-wrap items-end gap-2">
-              <div className="flex flex-wrap gap-1">
+              {snapshot ? (
+                <p className="max-w-xs self-center rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-500">Muestra cómo está ahora: no depende de las fechas.</p>
+              ) : null}
+              {area === "inventario" && grupo === "sin_movimiento" ? (
+                <div className="flex gap-1 self-end" role="group" aria-label="Días sin vender">
+                  {["30", "60", "90"].map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => update({ dias: value === "30" ? "" : value })}
+                      className="h-9 rounded-lg px-2.5 text-xs font-semibold ring-1"
+                      style={(filters.dias || "30") === value ? { background: color, color: "#fff", boxShadow: `0 0 0 1px ${color}` } : { background: "#fff", color: "#475569", boxShadow: "0 0 0 1px #e2e8f0" }}
+                    >
+                      {value} días
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <div className={`flex flex-wrap gap-1 ${snapshot ? "hidden" : ""}`}>
                 {ranges.map((item) => (
                   <button
                     key={item.id}
@@ -310,7 +394,7 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
                   </button>
                 ))}
               </div>
-              <label className="text-xs font-medium text-slate-500">
+              <label className={`text-xs font-medium text-slate-500 ${snapshot ? "hidden" : ""}`}>
                 Desde
                 <input
                   type="date"
@@ -320,7 +404,7 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
                   onChange={(event) => event.target.value && update({ desde: event.target.value })}
                 />
               </label>
-              <label className="text-xs font-medium text-slate-500">
+              <label className={`text-xs font-medium text-slate-500 ${snapshot ? "hidden" : ""}`}>
                 Hasta
                 <input
                   type="date"
@@ -416,6 +500,46 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
             </nav>
           ) : null}
 
+          {areaFilters.length && !snapshot ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2 shadow-sm">
+              <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600">
+                <Filter size={15} style={{ color }} /> Filtrar
+              </span>
+              {areaFilters.map((key) => {
+                const list = key === "caja" ? options?.registers ?? [] : key === "usuario" ? options?.users ?? [] : options?.brands ?? []
+                const label = key === "caja" ? "Todas las cajas" : key === "usuario" ? "Todos los vendedores" : "Todas las marcas"
+                return (
+                  <select
+                    key={key}
+                    aria-label={label}
+                    value={filters[key]}
+                    onChange={(event) => update({ [key]: event.target.value })}
+                    className="h-9 rounded-lg border px-2 text-sm"
+                    style={filters[key] ? { borderColor: color, color, fontWeight: 600, background: tint(color, 0.06) } : { borderColor: "#e2e8f0", color: "#475569" }}
+                  >
+                    <option value="">{label}</option>
+                    {list.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                )
+              })}
+              {activeFilters ? (
+                <button
+                  type="button"
+                  onClick={() => update({ caja: "", usuario: "", marca: "" })}
+                  className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-slate-500 hover:bg-slate-100"
+                >
+                  <X size={14} /> Quitar filtros
+                </button>
+              ) : (
+                <span className="text-xs text-slate-400">Por caja, vendedor o marca.</span>
+              )}
+            </div>
+          ) : null}
+
       {error ? <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
 
       {pending && !report ? (
@@ -444,19 +568,57 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
                   <p className="mt-1 text-xl font-bold tabular-nums sm:text-2xl" style={{ color: tone }}>
                     {item.value}
                   </p>
+                  {item.delta !== undefined ? (
+                    <p className="mt-1 flex flex-wrap items-center gap-1 text-xs" title={report.comparedTo ? `Período anterior: ${report.comparedTo}` : undefined}>
+                      {item.delta === null ? (
+                        <span className="font-semibold text-sky-700">Nuevo</span>
+                      ) : item.delta === 0 ? (
+                        <span className="font-semibold text-slate-500">= Igual</span>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-semibold ${
+                            (item.delta > 0) !== LOWER_IS_BETTER.test(item.label) ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"
+                          }`}
+                        >
+                          {item.delta > 0 ? <ArrowUp size={11} /> : <ArrowDown size={11} />}
+                          {Math.abs(item.delta).toLocaleString("es-PE", { maximumFractionDigits: 1 })} %
+                        </span>
+                      )}
+                      <span className="text-slate-400">antes {item.previous}</span>
+                    </p>
+                  ) : null}
                 </div>
               )
             })}
           </div>
 
+          {report.comparedTo ? (
+            <p className="-mt-2 text-xs text-slate-500">
+              Las flechas comparan con el período anterior del mismo largo: <b className="text-slate-600">{report.comparedTo}</b>.
+            </p>
+          ) : null}
+
           <ReportChart report={report} color={color} />
 
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
               <h2 className="font-semibold text-[var(--pf-navy)]">Detalle</h2>
-              <span className="text-xs text-slate-500">
-                {report.rows.length} fila{report.rows.length === 1 ? "" : "s"}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {report.rows.length > 5 ? (
+                  <label className="flex h-9 w-56 items-center gap-1.5 rounded-lg border border-slate-200 px-2 text-sm focus-within:border-slate-400">
+                    <Search size={14} className="text-slate-400" />
+                    <input className="min-w-0 flex-1 outline-none" placeholder="Buscar en el detalle…" value={search} onChange={(event) => setSearch(event.target.value)} />
+                    {search ? (
+                      <button type="button" aria-label="Borrar búsqueda" onClick={() => setSearch("")} className="text-slate-400 hover:text-slate-700">
+                        <X size={14} />
+                      </button>
+                    ) : null}
+                  </label>
+                ) : null}
+                <span className="text-xs text-slate-500">
+                  {visibleRows.length === report.rows.length ? `${report.rows.length} fila${report.rows.length === 1 ? "" : "s"}` : `${visibleRows.length} de ${report.rows.length} filas`}
+                </span>
+              </div>
             </div>
             {report.rows.length === 0 ? (
               <p className="px-4 py-10 text-center text-sm text-slate-500">{report.empty}</p>
@@ -466,15 +628,34 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
                   <thead className="bg-slate-50">
                     <tr>
                       <th className="w-10 px-3 py-2 text-center">#</th>
-                      {report.columns.map((column, index) => (
-                        <th key={column} className={`px-3 py-2 ${report.numeric.includes(index) ? "text-right" : ""}`}>
-                          {column}
-                        </th>
-                      ))}
+                      {report.columns.map((column, index) => {
+                        const active = sort?.column === index
+                        return (
+                          <th key={column} className={`px-3 py-2 ${report.numeric.includes(index) ? "text-right" : ""}`}>
+                            <button
+                              type="button"
+                              title="Ordenar"
+                              onClick={() => setSort((current) => (current?.column === index ? (current.dir === "desc" ? { column: index, dir: "asc" } : null) : { column: index, dir: report.numeric.includes(index) ? "desc" : "asc" }))}
+                              className={`inline-flex items-center gap-1 font-semibold hover:text-slate-900 ${active ? "" : "text-slate-600"}`}
+                              style={active ? { color } : undefined}
+                            >
+                              {column}
+                              {active ? sort.dir === "asc" ? <ArrowUp size={12} /> : <ArrowDown size={12} /> : <ArrowUpDown size={12} className="opacity-40" />}
+                            </button>
+                          </th>
+                        )
+                      })}
                     </tr>
                   </thead>
                   <tbody>
-                    {report.rows.map((row, rowIndex) => (
+                    {visibleRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={report.columns.length + 1} className="px-3 py-8 text-center text-sm text-slate-500">
+                          Nada coincide con «{search}».
+                        </td>
+                      </tr>
+                    ) : null}
+                    {visibleRows.map(({ row }, rowIndex) => (
                       <tr key={rowIndex}>
                         <td className="px-3 py-2 text-center text-xs text-slate-400">{rowIndex + 1}</td>
                         {row.map((cell, cellIndex) => (
@@ -490,7 +671,7 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
                       </tr>
                     ))}
                   </tbody>
-                  {report.footer ? (
+                  {report.footer && !search ? (
                     <tfoot>
                       <tr style={{ background: tint(color, 0.08) }}>
                         <td />
@@ -540,7 +721,7 @@ function ReportChart({ report, color }: { report: ReportData; color: string }) {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="font-semibold text-[var(--pf-navy)]">{report.chartTitle}</h2>
           <p className="text-xs text-slate-500">
-            Mejor día: <b style={{ color }}>{best.label}</b> · {best.text}
+            Más alto: <b style={{ color }}>{best.label}</b> · {best.text}
           </p>
         </div>
         <div className="mt-4 overflow-x-auto">

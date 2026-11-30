@@ -19,7 +19,8 @@ function lineCost(costPrice: number, baseQuantity: number) {
   return D(costPrice).mul(baseQuantity).div(QTY_SCALE).toDecimalPlaces(0).toNumber()
 }
 
-export type SalesFilter = { branchId?: string; userId?: string }
+/** Filtros: sucursal, vendedor (userId), caja física (registerId) y marca (brandId: solo cuenta las líneas de esa marca). */
+export type SalesFilter = { branchId?: string; userId?: string; registerId?: string; brandId?: string }
 
 export async function salesReport(ctx: TenantContext, range: ReportRange, filter: SalesFilter = {}) {
   assertCan(ctx, "reports")
@@ -31,6 +32,8 @@ export async function salesReport(ctx: TenantContext, range: ReportRange, filter
         createdAt: { gte: range.from, lte: range.to },
         ...(filter.branchId ? { branchId: filter.branchId } : {}),
         ...(filter.userId ? { userId: filter.userId } : {}),
+        ...(filter.registerId ? { session: { cashRegisterId: filter.registerId } } : {}),
+        ...(filter.brandId ? { lines: { some: { product: { brandId: filter.brandId } } } } : {}),
       },
       include: { user: true, customer: true, lines: { include: { product: { include: { category: true, brand: true } } } }, payments: true },
     }),
@@ -39,7 +42,10 @@ export async function salesReport(ctx: TenantContext, range: ReportRange, filter
         businessId: ctx.businessId,
         createdAt: { gte: range.from, lte: range.to },
         ...(filter.userId ? { userId: filter.userId } : {}),
-        ...(filter.branchId ? { sale: { branchId: filter.branchId } } : {}),
+        ...(filter.branchId || filter.registerId
+          ? { sale: { ...(filter.branchId ? { branchId: filter.branchId } : {}), ...(filter.registerId ? { session: { cashRegisterId: filter.registerId } } : {}) } }
+          : {}),
+        ...(filter.brandId ? { lines: { some: { saleLine: { product: { brandId: filter.brandId } } } } } : {}),
       },
       include: {
         user: true,
@@ -73,6 +79,14 @@ export async function salesReport(ctx: TenantContext, range: ReportRange, filter
     byDay.set(day, row)
   }
   for (const sale of sales) {
+    // Filtro por marca: solo cuentan las líneas de esa marca (los medios de pago se reparten en proporción).
+    const fullTotal = sale.total
+    if (filter.brandId) {
+      const lineSum = sale.lines.reduce((sum, line) => sum + line.total, 0)
+      const own = sale.lines.filter((line) => line.product.brandId === filter.brandId).reduce((sum, line) => sum + line.total, 0)
+      sale.total = lineSum > 0 ? Math.round((own * fullTotal) / lineSum) : 0
+    }
+    const share = fullTotal ? sale.total / fullTotal : 0
     total += sale.total
     const day = sale.createdAt.toLocaleDateString("en-CA")
     addDay(day, sale.total)
@@ -82,12 +96,23 @@ export async function salesReport(ctx: TenantContext, range: ReportRange, filter
     customer.count += 1
     customer.total += sale.total
     byCustomer.set(customerKey, customer)
-    for (const payment of sale.payments) byMethod.set(payment.method, (byMethod.get(payment.method) ?? 0) + payment.amount)
+    for (const payment of sale.payments) byMethod.set(payment.method, (byMethod.get(payment.method) ?? 0) + Math.round(payment.amount * share))
+    if (filter.brandId) {
+      const ownLines = sale.lines.filter((line) => line.product.brandId === filter.brandId)
+      const ownSum = ownLines.reduce((sum, line) => sum + line.total, 0)
+      let left = sale.total
+      ownLines.forEach((line, index) => {
+        const net = index === ownLines.length - 1 ? left : ownSum ? Math.round((line.total * sale.total) / ownSum) : 0
+        left -= net
+        ;(line as { netTotal?: number }).netTotal = net
+      })
+      sale.lines = ownLines
+    }
     // El descuento de la venta se reparte entre sus líneas en proporción a su importe,
     // para que la suma por producto/categoría coincida con el total vendido.
     const lineSum = sale.lines.reduce((sum, line) => sum + line.total, 0)
     let allocated = 0
-    sale.lines.forEach((line, index) => {
+    if (!filter.brandId) sale.lines.forEach((line, index) => {
       const last = index === sale.lines.length - 1
       const net = lineSum > 0 ? (last ? sale.total - allocated : Math.round((line.total * sale.total) / lineSum)) : line.total
       allocated += net
@@ -113,6 +138,10 @@ export async function salesReport(ctx: TenantContext, range: ReportRange, filter
     }
   }
   for (const entry of returns) {
+    if (filter.brandId) {
+      entry.lines = entry.lines.filter((line) => line.saleLine.product.brandId === filter.brandId)
+      entry.total = entry.lines.reduce((sum, line) => sum + line.total, 0)
+    }
     total -= entry.total
     const day = entry.createdAt.toLocaleDateString("en-CA")
     addDay(day, -entry.total)

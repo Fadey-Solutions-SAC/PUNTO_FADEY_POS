@@ -17,7 +17,8 @@ import { LOSS_TYPES, listLosses } from "../../lib/losses"
 import { listCounts } from "../../lib/counts"
 import { listPaymentMethods } from "../../lib/payment-methods"
 import ExcelJS from "exceljs"
-import { REPORT_CATALOG, addReportSheet } from "../../lib/report-excel"
+import { REPORT_CATALOG, addReportSheet, asNumber } from "../../lib/report-excel"
+import { deadStock, receivablesAging, salesByHour, salesByWeekday } from "../../lib/report-extra"
 import { prisma } from "../../lib/db"
 import { can } from "../../lib/roles"
 import { requireApiTenant, type AuthedRequest } from "../tenant"
@@ -94,6 +95,46 @@ function margin(total: number, cost: number) {
   return total ? `${(((total - cost) / total) * 100).toFixed(1)} %` : "—"
 }
 
+/** Informes que son una foto del momento (no dependen de las fechas): no se comparan. */
+const SNAPSHOT = new Set(["inventario/existencias", "inventario/vencimientos", "inventario/sin_movimiento", "clientes/creditos", "clientes/antiguedad"])
+
+/**
+ * Compara cada indicador con el período anterior del mismo largo (p. ej. este mes vs. el mes anterior
+ * hasta el mismo día): agrega el valor anterior y la variación en %.
+ */
+async function withComparison(ctx: TenantContext, query: Record<string, unknown>, report: ReportPayload) {
+  const area = String(query.area ?? "")
+  const group = String(query.grupo ?? "")
+  if (SNAPSHOT.has(`${area}/${group}`) || (area === "inventario" && !group) || !query.desde || !query.hasta) return report
+  const from = new Date(`${String(query.desde)}T00:00:00`)
+  const to = new Date(`${String(query.hasta)}T00:00:00`)
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return report
+  const days = Math.round((to.getTime() - from.getTime()) / 86_400_000) + 1
+  const prevTo = new Date(from)
+  prevTo.setDate(prevTo.getDate() - 1)
+  const prevFrom = new Date(prevTo)
+  prevFrom.setDate(prevFrom.getDate() - (days - 1))
+  const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+  try {
+    const previous = await buildReport(ctx, { ...query, desde: iso(prevFrom), hasta: iso(prevTo) })
+    const before = new Map(previous.kpis.map((kpi) => [kpi.label.replace(/\s*\(\d+\)$/, ""), kpi.value]))
+    return {
+      ...report,
+      comparedTo: `${dayLabel(iso(prevFrom))} al ${dayLabel(iso(prevTo))}`,
+      kpis: report.kpis.map((kpi) => {
+        const old = before.get(kpi.label.replace(/\s*\(\d+\)$/, ""))
+        const now = asNumber(kpi.value)
+        const prev = old ? asNumber(old) : null
+        if (!now || !prev) return kpi
+        const delta = prev.value === 0 ? (now.value === 0 ? 0 : null) : ((now.value - prev.value) / Math.abs(prev.value)) * 100
+        return { ...kpi, previous: old, delta: delta === null ? null : Math.round(delta * 10) / 10 }
+      }),
+    }
+  } catch {
+    return report
+  }
+}
+
 /** Arma un informe (área + grupo + fechas). Lo usan la pantalla y las descargas. */
 export async function buildReport(ctx: TenantContext, query: Record<string, unknown>): Promise<ReportPayload> {
   const area = String(query.area ?? "")
@@ -105,7 +146,14 @@ export async function buildReport(ctx: TenantContext, query: Record<string, unkn
   const filter = {
     branchId: query.sucursal ? String(query.sucursal) : undefined,
     userId: query.usuario ? String(query.usuario) : undefined,
+    registerId: query.caja ? String(query.caja) : undefined,
+    brandId: query.marca ? String(query.marca) : undefined,
   }
+  // Informes nuevos: horas punta, días de la semana, deudas por antigüedad y productos sin movimiento.
+  if (area === "ventas" && group === "hora") return salesByHour(ctx, range, filter)
+  if (area === "ventas" && group === "semana") return salesByWeekday(ctx, range, filter)
+  if (area === "clientes" && group === "antiguedad") return receivablesAging(ctx)
+  if (area === "inventario" && group === "sin_movimiento") return deadStock(ctx, [30, 60, 90].includes(Number(query.dias)) ? Number(query.dias) : 30)
   const currency = ctx.currency
   const money = (value: number) => formatMoney(value, currency)
   // Nombres de los medios de pago del negocio (Yape, Plin…), no solo los fijos.
@@ -445,7 +493,7 @@ export async function buildReport(ctx: TenantContext, query: Record<string, unkn
               // Resumen de vencimientos: vencidos, en 15 días, en 30 días y valor en riesgo.
               const today = new Date()
               today.setHours(0, 0, 0, 0)
-              const days = (date: Date) => Math.round((new Date(date).setHours(0, 0, 0, 0) - today.getTime()) / 86400000)
+              const days = (date: Date) => Math.round((expiryDay(date).getTime() - today.getTime()) / 86400000)
               const pick = (test: (d: number) => boolean) => stock.expiries.filter((lot) => test(days(lot.expiresAt!)))
               const sum = (list: typeof stock.expiries) => list.reduce((total, lot) => total + lot.value, 0)
               const expired = pick((d) => d < 0)
@@ -587,6 +635,32 @@ export async function buildReport(ctx: TenantContext, query: Record<string, unkn
 }
 
 export function registerReportsRoutes(app: Express) {
+  // Opciones de los filtros: cajas, vendedores y marcas del negocio.
+  app.get("/api/reports/options", requireApiTenant, async (req: AuthedRequest, res) => {
+    try {
+      const ctx = req.tenant!
+      if (!can(ctx.role, "reports", ctx.grants)) {
+        res.status(403).json({ error: "Sin permiso de informes" })
+        return
+      }
+      const [registers, members, brands] = await Promise.all([
+        prisma.cashRegister.findMany({ where: { businessId: ctx.businessId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+        prisma.membership.findMany({ where: { businessId: ctx.businessId }, select: { userId: true, user: { select: { name: true, email: true } } } }),
+        prisma.brand.findMany({ where: { businessId: ctx.businessId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+      ])
+      res.json({
+        registers,
+        users: members
+          .filter((member) => member.user.email !== "configuracion@interno.fadey")
+          .map((member) => ({ id: member.userId, name: member.user.name }))
+          .sort((a, b) => a.name.localeCompare(b.name, "es")),
+        brands,
+      })
+    } catch (error) {
+      res.status(400).json({ error: errorMessage(error) })
+    }
+  })
+
   // Descarga en Excel: un informe (área + grupo) o toda el área (todo=1), cada informe en su hoja.
   app.get("/api/reports/excel", requireApiTenant, async (req: AuthedRequest, res) => {
     try {
@@ -596,6 +670,30 @@ export function registerReportsRoutes(app: Express) {
         return
       }
       const area = String(req.query.area ?? "")
+      // Resumen del día: lo principal de ventas y caja en un solo Excel (para el cierre o para enviar).
+      if (area === "dia") {
+        const today = new Date().toLocaleDateString("en-CA")
+        const date = String(req.query.desde ?? today)
+        const business = await prisma.business.findFirst({ where: { id: ctx.businessId }, select: { name: true } })
+        const book = new ExcelJS.Workbook()
+        book.creator = "Punto Fadey"
+        const sheets: [string, string, string][] = [
+          ["ventas", "producto", "Ventas por producto"],
+          ["ventas", "pago", "Por medio de pago"],
+          ["ventas", "hora", "Ventas por hora"],
+          ["rentabilidad", "producto", "Utilidad por producto"],
+          ["caja", "movimientos", "Movimientos de caja"],
+          ["caja", "cierres", "Cierres de caja"],
+        ]
+        for (const [sheetArea, group, title] of sheets) {
+          const report = await buildReport(ctx, { area: sheetArea, grupo: group, desde: date, hasta: date })
+          addReportSheet(book, title, `Resumen del día · ${title}`, `${business?.name ?? ""} · ${dayLabel(date)} · Generado ${new Date().toLocaleString("es-PE")}`, report)
+        }
+        res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        res.setHeader("Content-Disposition", `attachment; filename="resumen-del-dia-${date}.xlsx"`)
+        res.send(Buffer.from(await book.xlsx.writeBuffer()))
+        return
+      }
       const info = REPORT_CATALOG[area]
       if (!info) throw new AppError("Área de informe inválida")
       const all = req.query.todo === "1"
@@ -627,7 +725,9 @@ export function registerReportsRoutes(app: Express) {
         res.status(403).json({ error: "Sin permiso de informes" })
         return
       }
-      res.json(await buildReport(ctx, req.query as Record<string, unknown>))
+      const query = req.query as Record<string, unknown>
+      const report = await buildReport(ctx, query)
+      res.json(await withComparison(ctx, query, report))
     } catch (error) {
       res.status(400).json({ error: errorMessage(error) })
     }
