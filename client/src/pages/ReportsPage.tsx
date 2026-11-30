@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import {
   ArrowDown,
   ArrowUp,
@@ -36,6 +36,7 @@ const AREAS: { id: string; title: string; text: string; icon: LucideIcon; color:
 const GROUPS: Record<string, { id: string; label: string }[]> = {
   ventas: [
     { id: "dia", label: "Por día" },
+    { id: "lista", label: "Venta por venta" },
     { id: "producto", label: "Por producto" },
     { id: "marca", label: "Por marca" },
     { id: "pago", label: "Por medio de pago" },
@@ -180,6 +181,18 @@ function printReport(title: string, period: string, report: ReportData, color: s
 /** fixedArea «inventario»: los informes de inventario en su propia área (Inventario → Informes de inventario). */
 export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
   const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+
+  /** Abrir una fila: otro informe (p. ej. las ventas de ese día) o la venta completa. */
+  function openRow(link: string) {
+    if (link.startsWith("report:")) {
+      const next = new URLSearchParams(link.slice("report:".length))
+      if (fixedArea) next.delete("area")
+      setParams(next)
+      window.scrollTo({ top: 0, behavior: "smooth" })
+    } else navigate(link, { state: { from: `${location.pathname}${location.search}` } })
+  }
   const visibleAreas = fixedArea ? AREAS.filter((item) => item.id === fixedArea) : AREAS.filter((item) => item.id !== "inventario")
   const requested = params.get("area") ?? ""
   const area = fixedArea ?? (visibleAreas.some((item) => item.id === requested) ? requested : visibleAreas[0].id)
@@ -602,7 +615,14 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
 
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-              <h2 className="font-semibold text-[var(--pf-navy)]">Detalle</h2>
+              <h2 className="font-semibold text-[var(--pf-navy)]">
+                Detalle
+                {report.links?.some(Boolean) ? (
+                  <span className="ml-2 text-xs font-normal text-slate-500">
+                    · Toca una fila para {report.links.some((link) => link?.startsWith("report:")) ? "ver sus ventas una por una" : "ver la venta completa"}
+                  </span>
+                ) : null}
+              </h2>
               <div className="flex flex-wrap items-center gap-2">
                 {report.rows.length > 5 ? (
                   <label className="flex h-9 w-56 items-center gap-1.5 rounded-lg border border-slate-200 px-2 text-sm focus-within:border-slate-400">
@@ -645,6 +665,7 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
                           </th>
                         )
                       })}
+                      {report.links ? <th className="w-8" /> : null}
                     </tr>
                   </thead>
                   <tbody>
@@ -655,8 +676,17 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
                         </td>
                       </tr>
                     ) : null}
-                    {visibleRows.map(({ row }, rowIndex) => (
-                      <tr key={rowIndex}>
+                    {visibleRows.map(({ row, index }, rowIndex) => {
+                      const link = report.links?.[index] ?? null
+                      return (
+                      <tr
+                        key={rowIndex}
+                        onClick={link ? () => openRow(link) : undefined}
+                        onKeyDown={link ? (event) => event.key === "Enter" && openRow(link) : undefined}
+                        tabIndex={link ? 0 : undefined}
+                        title={link ? (link.startsWith("report:") ? "Ver las ventas de este día una por una" : "Abrir la venta") : undefined}
+                        className={link ? "cursor-pointer transition hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" : undefined}
+                      >
                         <td className="px-3 py-2 text-center text-xs text-slate-400">{rowIndex + 1}</td>
                         {row.map((cell, cellIndex) => (
                           <td
@@ -668,8 +698,10 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
                             {cell}
                           </td>
                         ))}
+                        {report.links ? <td className="w-8 pr-3 text-right text-slate-300">{link ? <ChevronRight size={16} className="inline" /> : null}</td> : null}
                       </tr>
-                    ))}
+                      )
+                    })}
                   </tbody>
                   {report.footer && !search ? (
                     <tfoot>
@@ -684,6 +716,7 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
                             {cell}
                           </td>
                         ))}
+                        {report.links ? <td /> : null}
                       </tr>
                     </tfoot>
                   ) : null}

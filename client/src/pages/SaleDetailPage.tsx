@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react"
-import { Link, useParams } from "react-router-dom"
+import { Link, useLocation, useParams } from "react-router-dom"
 import { getSaleDetail, voidSale } from "../api"
 
 export function SaleDetailPage() {
   const { saleId = "" } = useParams()
+  // Si se abrió desde Informes, un enlace para volver al mismo informe.
+  const backTo = (useLocation().state as { from?: string } | null)?.from ?? ""
   const [sale, setSale] = useState<Awaited<ReturnType<typeof getSaleDetail>> | null>(null)
   const [error, setError] = useState("")
   const [open, setOpen] = useState(false)
@@ -61,6 +63,11 @@ export function SaleDetailPage() {
           <Link to={`/ventas/${sale.id}/ticket`} className="font-medium text-[var(--pf-accent)] hover:underline">
             Ticket
           </Link>
+          {backTo ? (
+            <Link to={backTo} className="font-medium text-[var(--pf-navy)] hover:underline">
+              ← Volver al informe
+            </Link>
+          ) : null}
           <Link to="/ventas/historial" className="font-medium text-[var(--pf-navy)] hover:underline">
             Historial
           </Link>

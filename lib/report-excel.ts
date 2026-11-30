@@ -17,6 +17,7 @@ export const REPORT_CATALOG: Record<string, { title: string; groups: { id: strin
     title: "Ventas",
     groups: [
       { id: "dia", label: "Por día" },
+      { id: "lista", label: "Venta por venta" },
       { id: "producto", label: "Por producto" },
       { id: "marca", label: "Por marca" },
       { id: "pago", label: "Por medio de pago" },

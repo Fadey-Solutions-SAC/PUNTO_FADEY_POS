@@ -258,3 +258,80 @@ export async function deadStock(ctx: TenantContext, days: number): Promise<Extra
     empty: `Todos los productos con stock se vendieron en los últimos ${days} días.`,
   }
 }
+
+/** Venta por venta: cada operación con su hora, cliente, vendedor, medio de pago y utilidad. Cada fila abre la venta. */
+export async function salesList(
+  ctx: TenantContext,
+  range: ReportRange,
+  filter: SalesFilter,
+  methodLabel: (code: string) => string,
+): Promise<ExtraReport & { links: (string | null)[] }> {
+  assertCan(ctx, "reports")
+  const money = (value: number) => formatMoney(value, ctx.currency)
+  const sales = await prisma.sale.findMany({
+    where: {
+      businessId: ctx.businessId,
+      status: { in: ["COMPLETED", "VOIDED"] },
+      createdAt: { gte: range.from, lte: range.to },
+      ...(filter.branchId ? { branchId: filter.branchId } : {}),
+      ...(filter.userId ? { userId: filter.userId } : {}),
+      ...(filter.registerId ? { session: { cashRegisterId: filter.registerId } } : {}),
+      ...(filter.brandId ? { lines: { some: { product: { brandId: filter.brandId } } } } : {}),
+    },
+    include: { user: true, customer: true, payments: true, returns: true, lines: { select: { costPrice: true, baseQuantity: true } } },
+    orderBy: { createdAt: "desc" },
+    take: 2000,
+  })
+  const completed = sales.filter((sale) => sale.status === "COMPLETED")
+  const rows = sales.map((sale) => {
+    const cost = sale.lines.reduce((sum, line) => sum + lineCost(line.costPrice, line.baseQuantity), 0)
+    const returned = sale.returns.reduce((sum, item) => sum + item.total, 0)
+    const net = sale.total - returned
+    const voided = sale.status === "VOIDED"
+    const methods = sale.saleType === "CREDIT" ? "A cuenta" : [...new Set(sale.payments.map((payment) => methodLabel(payment.method)))].join(" + ") || "—"
+    const time = sale.createdAt.toLocaleString("es-PE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })
+    return {
+      id: sale.id,
+      voided,
+      net: voided ? 0 : net,
+      cost: voided ? 0 : cost,
+      cells: [
+        time,
+        sale.id.slice(-6).toUpperCase(),
+        sale.customer?.name ?? "Público",
+        sale.user.name,
+        methods,
+        money(net),
+        voided ? "—" : money(net - cost),
+        voided ? "Anulada" : returned ? "Con devolución" : "Cobrada",
+      ],
+    }
+  })
+  const total = rows.reduce((sum, row) => sum + row.net, 0)
+  const cost = rows.reduce((sum, row) => sum + row.cost, 0)
+  const byHour = new Map<string, number>()
+  for (const sale of completed) {
+    const day = sale.createdAt.toLocaleDateString("es-PE", { day: "2-digit", month: "2-digit" })
+    byHour.set(day, (byHour.get(day) ?? 0) + sale.total)
+  }
+  return {
+    description: "Cada venta del período, de la más reciente a la más antigua. Toca una fila para ver la venta completa (productos, pagos, ticket y comprobante).",
+    chartTitle: "Ventas por día",
+    chartKind: "time",
+    chartMoney: true,
+    kpis: [
+      { label: "Ventas", value: money(total), tone: "teal" },
+      { label: "Operaciones", value: String(completed.length), tone: "indigo" },
+      { label: "Ticket promedio", value: money(completed.length ? Math.round(total / completed.length) : 0), tone: "sky" },
+      { label: "Utilidad", value: money(total - cost), tone: "emerald" },
+      { label: "Anuladas", value: String(sales.length - completed.length), tone: sales.length - completed.length ? "red" : "slate" },
+    ],
+    columns: ["Fecha y hora", "N.°", "Cliente", "Vendedor", "Pago", "Total", "Utilidad", "Estado"],
+    numeric: [5, 6],
+    rows: rows.map((row) => row.cells),
+    links: rows.map((row) => `/ventas/${row.id}`),
+    footer: ["Total", "", "", "", "", money(total), money(total - cost), `${completed.length} cobradas`],
+    chart: [...byHour.entries()].reverse().map(([label, value]) => ({ label, value, text: money(value) })),
+    empty: "No hay ventas en este período.",
+  }
+}

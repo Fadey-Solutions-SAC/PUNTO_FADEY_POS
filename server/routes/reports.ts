@@ -18,7 +18,7 @@ import { listCounts } from "../../lib/counts"
 import { listPaymentMethods } from "../../lib/payment-methods"
 import ExcelJS from "exceljs"
 import { REPORT_CATALOG, addReportSheet, asNumber } from "../../lib/report-excel"
-import { deadStock, receivablesAging, salesByHour, salesByWeekday } from "../../lib/report-extra"
+import { deadStock, receivablesAging, salesByHour, salesByWeekday, salesList } from "../../lib/report-extra"
 import { prisma } from "../../lib/db"
 import { can } from "../../lib/roles"
 import { requireApiTenant, type AuthedRequest } from "../tenant"
@@ -37,6 +37,8 @@ export type ReportPayload = {
   /** Columnas numéricas (alineadas a la derecha). */
   numeric: number[]
   rows: string[][]
+  /** Para revisar uno por uno: a dónde lleva cada fila ("/ventas/id" o "report:area=…&grupo=…"). */
+  links?: (string | null)[]
   footer?: string[]
   chart: { label: string; value: number; text: string }[]
   empty: string
@@ -151,6 +153,10 @@ export async function buildReport(ctx: TenantContext, query: Record<string, unkn
   }
   // Informes nuevos: horas punta, días de la semana, deudas por antigüedad y productos sin movimiento.
   if (area === "ventas" && group === "hora") return salesByHour(ctx, range, filter)
+  if (area === "ventas" && group === "lista") {
+    const names = new Map((await listPaymentMethods(ctx)).map((item) => [item.code, item.label]))
+    return salesList(ctx, range, filter, (code) => names.get(code) ?? PAYMENT_LABEL[code] ?? code)
+  }
   if (area === "ventas" && group === "semana") return salesByWeekday(ctx, range, filter)
   if (area === "clientes" && group === "antiguedad") return receivablesAging(ctx)
   if (area === "inventario" && group === "sin_movimiento") return deadStock(ctx, [30, 60, 90].includes(Number(query.dias)) ? Number(query.dias) : 30)
@@ -243,6 +249,8 @@ export async function buildReport(ctx: TenantContext, query: Record<string, unkn
           money(row.total - row.cost),
           margin(row.total, row.cost),
         ]),
+        // Cada día abre sus ventas una por una.
+        links: dayRows.map(([day]) => `report:area=ventas&grupo=lista&desde=${day}&hasta=${day}`),
         footer: ["Total", money(data.total), money(data.cost), money(data.gross), margin(data.total, data.cost)],
         chart: dayRows.map(([day, row]) => {
           const value = profitView ? row.total - row.cost : row.total

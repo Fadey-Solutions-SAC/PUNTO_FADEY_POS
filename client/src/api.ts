@@ -1172,6 +1172,8 @@ export type ReportData = {
   columns: string[]
   numeric: number[]
   rows: string[][]
+  /** Para revisar uno por uno: a dónde lleva cada fila ("/ventas/id" o "report:area=…&grupo=…"). */
+  links?: (string | null)[]
   footer?: string[]
   chart: { label: string; value: number; text: string }[]
   empty: string
