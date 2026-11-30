@@ -2,15 +2,19 @@ import { useEffect, useMemo, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import {
   Boxes,
+  ChevronLeft,
+  ChevronRight,
   Download,
+  FileSpreadsheet,
   PiggyBank,
+  Printer,
   TrendingUp,
   Truck,
   Users,
   Wallet,
   type LucideIcon,
 } from "lucide-react"
-import { getReport, type ReportData, type ReportTone } from "../api"
+import { downloadStockSheet as downloadFile, getReport, type ReportData, type ReportTone } from "../api"
 import { PALETTE, tint } from "../colors"
 import { ExpiryCorrection } from "../components/ExpiryCorrection"
 
@@ -107,19 +111,46 @@ function fmtDate(value: string) {
   return `${d}/${m}/${y}`
 }
 
-function downloadCsv(filename: string, report: ReportData) {
-  const escape = (cell: string) => `"${cell.replace(/"/g, '""')}"`
-  const lines = [report.columns, ...report.rows, ...(report.footer ? [report.footer] : [])].map((row) => row.map(escape).join(";"))
-  // BOM para que Excel abra bien las tildes; ";" es el separador de Excel en español.
-  const blob = new Blob([`﻿${lines.join("\r\n")}`], { type: "text/csv;charset=utf-8" })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement("a")
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+function escapeHtml(text: string) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+}
+
+/** Imprimir o guardar como PDF: el informe en una hoja limpia (título, período, resumen y tabla). */
+function printReport(title: string, period: string, report: ReportData, color: string) {
+  const frame = document.createElement("iframe")
+  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0"
+  document.body.appendChild(frame)
+  const doc = frame.contentDocument
+  if (!doc || !frame.contentWindow) return frame.remove()
+  const head = ["#", ...report.columns]
+  const align = (index: number) => (report.numeric.includes(index) ? "right" : "left")
+  const body = report.rows
+    .map((row, i) => `<tr><td class="n">${i + 1}</td>${row.map((cell, c) => `<td style="text-align:${align(c)}">${escapeHtml(cell)}</td>`).join("")}</tr>`)
+    .join("")
+  const foot = report.footer
+    ? `<tr class="t"><td></td>${report.footer.map((cell, c) => `<td style="text-align:${align(c)}">${escapeHtml(cell)}</td>`).join("")}</tr>`
+    : ""
+  const kpis = report.kpis.map((kpi) => `<div class="k"><span>${escapeHtml(kpi.label)}</span><b>${escapeHtml(kpi.value)}</b></div>`).join("")
+  doc.open()
+  doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
+    @page{margin:12mm} body{font-family:system-ui,Segoe UI,Arial,sans-serif;color:#0f172a;margin:0;font-size:11px}
+    h1{font-size:18px;margin:0;color:${color}} .p{color:#475569;margin:2px 0 2px} .d{color:#64748b;font-style:italic;margin:0 0 10px}
+    .ks{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px} .k{border:1px solid #cbd5e1;border-radius:6px;padding:4px 8px;min-width:90px}
+    .k span{display:block;color:#64748b;font-size:9px} .k b{font-size:13px;color:${color}}
+    table{width:100%;border-collapse:collapse} th{background:#1e293b;color:#fff;text-align:left;padding:4px 6px}
+    td{border:1px solid #cbd5e1;padding:3px 6px;vertical-align:top} td.n{color:#94a3b8;width:20px;text-align:center}
+    tr.t td{font-weight:700;background:#e6f7f5} thead{display:table-header-group}
+  </style></head><body><h1>${escapeHtml(title)}</h1><p class="p">${escapeHtml(period)}</p><p class="d">${escapeHtml(report.description)}</p>
+  <div class="ks">${kpis}</div>
+  ${report.rows.length ? `<table><thead><tr>${head.map((h, i) => `<th style="text-align:${i ? align(i - 1) : "center"}">${escapeHtml(h)}</th>`).join("")}</tr></thead><tbody>${body}${foot}</tbody></table>` : `<p>${escapeHtml(report.empty)}</p>`}
+  </body></html>`)
+  doc.close()
+  const win = frame.contentWindow
+  window.setTimeout(() => {
+    win.focus()
+    win.print()
+    window.setTimeout(() => frame.remove(), 1500)
+  }, 80)
 }
 
 /** fixedArea «inventario»: los informes de inventario en su propia área (Inventario → Informes de inventario). */
@@ -140,6 +171,25 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
   // Productos a vencer: ventana «Corrección de informe» y recarga al guardar.
   const [correcting, setCorrecting] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const [downloading, setDownloading] = useState("")
+
+  // El informe elegido siempre a la vista en la fila de informes (Inventario tiene 10).
+  useEffect(() => {
+    document.querySelector('[data-active-report="1"]')?.scrollIntoView({ inline: "center", block: "nearest" })
+  }, [grupo])
+
+  async function onExcel(all: boolean) {
+    setDownloading(all ? "todo" : "uno")
+    setError("")
+    try {
+      const query = new URLSearchParams({ area, grupo, desde, hasta, ...(all ? { todo: "1" } : {}) })
+      await downloadFile(`/api/reports/excel?${query.toString()}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo descargar")
+    } finally {
+      setDownloading("")
+    }
+  }
 
   function update(patch: Record<string, string>) {
     // En el área fija (Inventario) no se guarda «area» en la dirección.
@@ -234,6 +284,7 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
               <div className="min-w-0">
                 <p className="text-lg font-semibold text-[var(--pf-navy)]">
                   {areaInfo.title}
+                  {groups.length > 1 ? <span className="font-normal text-slate-500"> · {groups.find((item) => item.id === grupo)?.label}</span> : null}
                 </p>
                 <p className="text-xs text-slate-500">
                   Del <b className="text-slate-700">{fmtDate(desde)}</b> al <b className="text-slate-700">{fmtDate(hasta)}</b>
@@ -242,23 +293,6 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
               </div>
             </div>
             <div className="flex flex-wrap items-end gap-2">
-              {groups.length > 1 ? (
-                <label className="text-xs font-medium text-slate-500">
-                  Ver
-                  <select
-                    className="mt-1 block h-9 rounded-lg border px-2 text-sm font-semibold"
-                    style={{ borderColor: tint(color, 0.5), color }}
-                    value={grupo}
-                    onChange={(event) => update({ grupo: event.target.value })}
-                  >
-                    {groups.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
               <div className="flex flex-wrap gap-1">
                 {ranges.map((item) => (
                   <button
@@ -305,18 +339,82 @@ export function ReportsPage({ fixedArea }: { fixedArea?: string } = {}) {
                   Corrección de informe
                 </button>
               ) : null}
-              {report && report.rows.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => downloadCsv(`informe-${area}-${grupo}-${desde}_${hasta}.csv`, report)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-white shadow-sm hover:brightness-110"
-                  style={{ background: color }}
-                >
-                  <Download size={15} /> Excel
-                </button>
+              {report ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={Boolean(downloading)}
+                    onClick={() => void onExcel(false)}
+                    title="Descargar este informe en Excel"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-white shadow-sm hover:brightness-110 disabled:opacity-60"
+                    style={{ background: color }}
+                  >
+                    <Download size={15} /> {downloading === "uno" ? "Preparando…" : "Excel"}
+                  </button>
+                  {groups.length > 1 ? (
+                    <button
+                      type="button"
+                      disabled={Boolean(downloading)}
+                      onClick={() => void onExcel(true)}
+                      title={`Todos los informes de ${areaInfo.title} en un solo Excel (una hoja por informe)`}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border bg-white px-3 text-sm font-semibold shadow-sm disabled:opacity-60"
+                      style={{ borderColor: tint(color, 0.5), color }}
+                    >
+                      <FileSpreadsheet size={15} /> {downloading === "todo" ? "Preparando…" : `Todo ${areaInfo.title}`}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => printReport(`${areaInfo.title} · ${groups.find((item) => item.id === grupo)?.label ?? ""}`, `Del ${fmtDate(desde)} al ${fmtDate(hasta)}`, report, color)}
+                    title="Imprimir o guardar como PDF"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
+                  >
+                    <Printer size={15} /> PDF
+                  </button>
+                </>
               ) : null}
             </div>
           </section>
+
+          {groups.length > 1 ? (
+            <nav className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border bg-white p-1.5 shadow-sm" style={{ borderColor: tint(color, 0.3) }} aria-label="Informes">
+              {(() => {
+                const index = groups.findIndex((item) => item.id === grupo)
+                const go = (step: number) => update({ grupo: groups[(index + step + groups.length) % groups.length].id })
+                return (
+                  <>
+                    <button type="button" onClick={() => go(-1)} aria-label="Informe anterior" className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100">
+                      <ChevronLeft size={18} />
+                    </button>
+                    {groups.map((item, i) => {
+                      const active = item.id === grupo
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          data-active-report={active ? "1" : undefined}
+                          onClick={() => update({ grupo: item.id })}
+                          className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-sm font-semibold transition"
+                          style={active ? { background: color, color: "#fff" } : { color: "#475569", background: tint(color, 0.06) }}
+                        >
+                          <span
+                            className="grid size-5 place-items-center rounded-full text-[10px]"
+                            style={active ? { background: "rgba(255,255,255,.25)" } : { background: tint(color, 0.18), color }}
+                          >
+                            {i + 1}
+                          </span>
+                          {item.label}
+                        </button>
+                      )
+                    })}
+                    <button type="button" onClick={() => go(1)} aria-label="Informe siguiente" className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100">
+                      <ChevronRight size={18} />
+                    </button>
+                  </>
+                )
+              })()}
+            </nav>
+          ) : null}
 
       {error ? <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
 
