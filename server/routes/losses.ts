@@ -1,4 +1,5 @@
 import type { Express } from "express"
+import { expiryDay } from "../../lib/inventory"
 import { errorMessage } from "../../lib/errors"
 import { LOSS_CAUSES, LOSS_TYPES, listLosses, lossFormData, registerLoss, voidLoss } from "../../lib/losses"
 import { formatDate, formatMoney, formatQty, fromMoneyInt } from "../../lib/money"
@@ -91,7 +92,7 @@ export function registerLossesRoutes(app: Express) {
           lots: product.lots.map((lot) => ({
             code: lot.code,
             quantityLabel: formatQty(lot.quantity),
-            expiresAtLabel: lot.expiresAt ? lot.expiresAt.toLocaleDateString("es-PE") : "",
+            expiresAtLabel: lot.expiresAt ? expiryDay(lot.expiresAt).toLocaleDateString("es-PE") : "",
           })),
         })),
       })

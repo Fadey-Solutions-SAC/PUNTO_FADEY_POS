@@ -176,6 +176,19 @@ async function syncExpiry(
   }
 }
 
+/** "aaaa-mm-dd" → medianoche hora de Perú (como lo guardan las compras). Otros formatos, tal cual. */
+export function parseExpiry(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) ? new Date(`${value.trim()}T00:00:00`) : new Date(value)
+}
+
+/**
+ * Día de vencimiento a medianoche local. Las fechas se guardan a medianoche de Perú (05:00 UTC);
+ * algunas antiguas quedaron a medianoche UTC (19:00 del día anterior en Perú). Con el día UTC ambas dan la fecha correcta.
+ */
+export function expiryDay(date: Date) {
+  return new Date(`${date.toISOString().slice(0, 10)}T00:00:00`)
+}
+
 /** Lotes con fecha del almacén actual por producto, con su cantidad sin fecha. */
 export async function expiryGroups(ctx: TenantContext) {
   const [balances, lots] = await Promise.all([
@@ -382,7 +395,7 @@ export async function stockIn(
       reason: input.reason.trim(),
       referenceType: input.referenceType,
       lotCode: input.lotCode?.trim(),
-      expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
+      expiresAt: input.expiresAt ? parseExpiry(input.expiresAt) : null,
     }),
   )
 }
@@ -533,7 +546,7 @@ export async function setStock(
       reason: input.reason.trim(),
       referenceType: "ADJUST",
       lotCode,
-      expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
+      expiresAt: input.expiresAt ? parseExpiry(input.expiresAt) : null,
     })
   })
 }

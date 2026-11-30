@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db"
+import { expiryDay } from "@/lib/inventory"
 import { formatQty } from "@/lib/money"
 import type { TenantContext } from "@/lib/types"
 export { APP_VERSION } from "@/lib/version"
@@ -22,7 +23,7 @@ function startOfDay(date: Date) {
 }
 
 function expiryLabel(expiresAt: Date) {
-  const days = Math.round((startOfDay(expiresAt).getTime() - startOfDay(new Date()).getTime()) / DAY)
+  const days = Math.round((expiryDay(expiresAt).getTime() - startOfDay(new Date()).getTime()) / DAY)
   if (days < 0) return days === -1 ? "venció hace 1 día" : `venció hace ${-days} días`
   if (days === 0) return "vence hoy"
   if (days === 1) return "vence mañana"
@@ -42,7 +43,7 @@ export async function listNotices(ctx: TenantContext): Promise<SystemNotice[]> {
   const expiryNotices: SystemNotice[] = []
   for (const lot of lots) {
     if (!lot.expiresAt) continue
-    const days = Math.round((startOfDay(lot.expiresAt).getTime() - startOfDay(new Date()).getTime()) / DAY)
+    const days = Math.round((expiryDay(lot.expiresAt).getTime() - startOfDay(new Date()).getTime()) / DAY)
     const stage = days <= 15 ? "15" : "30"
     expiryNotices.push({
       id: `exp${stage}-${lot.id}`,

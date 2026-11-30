@@ -7,6 +7,7 @@ import {
   receiveTransfer,
   expiryGroups,
   correctExpiryGroups,
+  expiryDay,
   sendTransfer,
   setStock,
 } from "../../lib/inventory"
@@ -26,7 +27,7 @@ function startOfDay(date: Date) {
 }
 
 function expiryLabel(expiresAt: Date) {
-  const days = Math.round((startOfDay(expiresAt).getTime() - startOfDay(new Date()).getTime()) / DAY)
+  const days = Math.round((expiryDay(expiresAt).getTime() - startOfDay(new Date()).getTime()) / DAY)
   if (days < 0) return days === -1 ? "Vencido hace 1 día" : `Vencido hace ${-days} días`
   if (days === 0) return "Vence hoy"
   if (days === 1) return "Vence mañana"

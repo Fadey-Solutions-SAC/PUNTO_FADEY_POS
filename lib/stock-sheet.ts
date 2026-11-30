@@ -19,7 +19,8 @@ const EXPIRY_HEADER = "Vence (dd/mm/aaaa)"
 
 /** Fecha de un lote → "aaaa-mm-dd" (las fechas se guardan a medianoche local). */
 export function isoDay(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+  // Día UTC: sirve para las fechas a medianoche de Perú (05:00 UTC) y para las antiguas a medianoche UTC.
+  return date.toISOString().slice(0, 10)
 }
 
 export function dayLabel(iso: string) {

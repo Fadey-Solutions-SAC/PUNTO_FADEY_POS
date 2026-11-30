@@ -2,6 +2,7 @@ import type { Express } from "express"
 import { errorMessage } from "../../lib/errors"
 import { CASH_LABEL, MOVE_LABEL, PAYMENT_LABEL, PURCHASE_LABEL } from "../../lib/labels"
 import { formatDate, formatMoney, formatQty } from "../../lib/money"
+import { expiryDay } from "../../lib/inventory"
 import {
   cashReport,
   customerReport,
@@ -386,8 +387,7 @@ export function registerReportsRoutes(app: Express) {
           const today = new Date()
           today.setHours(0, 0, 0, 0)
           const daysTo = (date: Date) => {
-            const day = new Date(date)
-            day.setHours(0, 0, 0, 0)
+            const day = expiryDay(date)
             return Math.round((day.getTime() - today.getTime()) / 86400000)
           }
           const stateOf = (days: number) => (days < 0 ? "Vencido" : days <= 15 ? "Vence en 15 días" : days <= 30 ? "Vence en 30 días" : "Más de 30 días")
@@ -403,7 +403,7 @@ export function registerReportsRoutes(app: Express) {
             rows: [
               ...lots.map((lot) => {
                 const days = daysTo(lot.expiresAt!)
-                return [lot.name, lot.code, formatDate(lot.expiresAt!).slice(0, 8), String(days), stateOf(days), formatQty(lot.quantity), money(lot.value)]
+                return [lot.name, lot.code, formatDate(expiryDay(lot.expiresAt!)).slice(0, 8), String(days), stateOf(days), formatQty(lot.quantity), money(lot.value)]
               }),
               ...stock.undated.map((row) => [row.name, "Sin fecha", "—", "—", "Sin fecha", formatQty(row.quantity), money(row.value)]),
             ],
