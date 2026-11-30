@@ -920,7 +920,7 @@ export function postInventoryAdjustment(input: {
   })
 }
 
-export type StockSheetDate = { productId: string; product: string; current: string; next: string; nextIso: string }
+export type StockSheetDate = { productId: string; product: string; current: string; next: string; nextIso: string; mode?: "new" | "fix"; note?: string }
 
 export type StockSheetChange = {
   productId: string
@@ -1514,7 +1514,7 @@ export function getPurchaseDetail(id: string) {
     debtAmount: string
     canReceive: boolean
     canPay: boolean
-    lines: { id: string; description: string; quantityLabel: string; receivedLabel: string; fullyReceived: boolean; trackLots: boolean; unitCost: string; total: string }[]
+    lines: { id: string; productId?: string; description: string; quantityLabel: string; receivedLabel: string; fullyReceived: boolean; trackLots: boolean; unitCost: string; total: string }[]
     payments: { id: string; createdAtLabel: string; methodLabel: string; amount: string }[]
   }>(`/api/purchases/${id}`)
 }

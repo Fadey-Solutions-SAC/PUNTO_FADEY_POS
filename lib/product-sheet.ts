@@ -50,8 +50,14 @@ async function nextExpiry(ctx: TenantContext) {
     orderBy: { expiresAt: "asc" },
   })
   const map = new Map<string, string>()
-  for (const lot of lots) if (lot.expiresAt && !map.has(lot.productId)) map.set(lot.productId, isoDay(lot.expiresAt))
-  return map
+  const days = new Map<string, Set<string>>()
+  for (const lot of lots) {
+    if (!lot.expiresAt) continue
+    const iso = isoDay(lot.expiresAt)
+    if (!map.has(lot.productId)) map.set(lot.productId, iso)
+    days.set(lot.productId, (days.get(lot.productId) ?? new Set()).add(iso))
+  }
+  return Object.assign(map, { several: (productId: string) => (days.get(productId)?.size ?? 0) > 1 })
 }
 
 /** Todo el stock del producto (en cada almacén donde tenga) queda con esa fecha de vencimiento. */
@@ -313,7 +319,12 @@ export async function readProductSheet(ctx: TenantContext, file: Buffer) {
     if (values.expiryChanged) {
       const current = expiry.get(existing.id)
       if (!existing.balances.some((b) => b.quantity > 0)) errors.push(`Fila ${line} (${name}): sin stock, la fecha de vencimiento se registra al recibir la compra`)
-      else changes.push(`Vence: ${current ? dayLabel(current) : "Sin fecha"} → ${dayLabel(values.expiry)}`)
+      else
+        changes.push(
+          `Vence: ${current ? dayLabel(current) : "Sin fecha"} → ${dayLabel(values.expiry)} · ${
+            expiry.several(existing.id) ? "tenía varias fechas, quedará solo esta" : "corrige la fecha de todo el stock"
+          }`,
+        )
     }
     if (values.stock) errors.push(`Fila ${line} (${name}): el stock inicial solo vale para productos nuevos; el stock se ajusta en Almacenes → plantilla de stock`)
     if (changes.length) rows.push({ kind: "update", line, id: existing.id, name: existing.name, changes, values })

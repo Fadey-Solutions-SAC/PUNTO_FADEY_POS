@@ -212,7 +212,7 @@ export async function previewFile(ctx: TenantContext, file: Buffer, fileName: st
   const read = await readStockSheet(ctx, file)
   const lines = [`**Plantilla de stock** «${fileName}» — ${read.rows} producto(s) revisados.`]
   if (read.changes.length) lines.push("", `**Ajustes (${read.changes.length}):**`, ...read.changes.slice(0, 12).map((c) => `- ${c.product} · ${c.warehouse}: ${c.current} → **${c.next}** ${c.unit} (${c.diff})`), read.changes.length > 12 ? `…y ${read.changes.length - 12} más.` : "")
-  if (read.dates.length) lines.push("", `**Fechas de vencimiento (${read.dates.length}):**`, ...read.dates.slice(0, 12).map((d) => `- ${d.product}: ${d.current} → **${d.next}**`), read.dates.length > 12 ? `…y ${read.dates.length - 12} más.` : "")
+  if (read.dates.length) lines.push("", `**Fechas de vencimiento (${read.dates.length}):**`, ...read.dates.slice(0, 12).map((d) => `- ${d.product}: ${d.current} → **${d.next}** · ${d.note}`), read.dates.length > 12 ? `…y ${read.dates.length - 12} más.` : "")
   if (read.errors.length) lines.push("", `**No se cargarán (${read.errors.length}):**`, ...read.errors.slice(0, 8).map((e) => `- ${e}`))
   if (!read.changes.length && !read.dates.length) {
     lines.push("", "Las cantidades y fechas son iguales a las del sistema: no hay nada que cambiar.")

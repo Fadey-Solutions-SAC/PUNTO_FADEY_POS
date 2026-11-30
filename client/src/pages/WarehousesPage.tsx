@@ -438,6 +438,7 @@ function StockSheetDialog({
                       <th className={`${cell} font-semibold`}>Producto</th>
                       <th className={`${cell} text-center font-semibold`}>Vence ahora</th>
                       <th className={`${cell} text-center font-semibold`}>Vence nuevo</th>
+                      <th className={`${cell} font-semibold`}>Qué pasa</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -446,11 +447,23 @@ function StockSheetDialog({
                         <td className={`${cell} font-semibold text-[var(--pf-navy)]`}>{item.product}</td>
                         <td className={`${cell} text-center text-slate-500`}>{item.current}</td>
                         <td className={`${cell} bg-red-50 text-center font-bold text-red-700`}>{item.next}</td>
+                        <td className={`${cell} text-xs`}>
+                          <span
+                            className={`mr-1 inline-block rounded-md px-1.5 py-0.5 font-semibold ${
+                              item.mode === "new" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"
+                            }`}
+                          >
+                            {item.mode === "new" ? "Mercadería nueva" : "Corrección"}
+                          </span>
+                          <span className="text-slate-600">{item.note}</span>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-                <p className="px-2 py-1 text-[11px] text-slate-500">Todo el stock de cada producto queda con la fecha nueva.</p>
+                <p className="px-2 py-1 text-[11px] text-slate-500">
+                  Si subes la cantidad y pones otra fecha, la fecha es solo de lo que entra. Si solo cambias la fecha, se corrige la de todo el stock.
+                </p>
               </div>
             ) : null}
           </div>

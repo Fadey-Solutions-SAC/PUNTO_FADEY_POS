@@ -372,12 +372,23 @@ function ExpiryBadge({ item }: { item?: ExpiryProduct }) {
   const days = Math.round((new Date(`${next}T00:00:00`).getTime() - new Date(new Date().toDateString()).getTime()) / 86_400_000)
   const tone = days < 0 ? "bg-red-600 text-white" : days <= 15 ? "bg-red-50 text-red-700" : days <= 30 ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-700"
   const [y, m, d] = next.split("-")
+  const fmt = (iso: string) => iso.split("-").reverse().join("/")
+  const lots = [...item.lots].filter((lot) => lot.expiresAt).sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))
+  // Al pasar el mouse: cada fecha con su cantidad (y lo que no tiene fecha).
+  const detail = [
+    ...lots.map((lot) => `${fmt(lot.expiresAt)} · ${Number(lot.quantity)} ${item.unit}`),
+    ...(undated ? [`Sin fecha · ${item.undated} ${item.unit}`] : []),
+  ].join(String.fromCharCode(10))
   return (
-    <span className="inline-flex flex-col items-center gap-0.5">
-      <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${tone}`} title={days < 0 ? `Vencido hace ${-days} días` : `En ${days} días`}>
+    <span className="inline-flex cursor-help flex-col items-center gap-0.5" title={detail}>
+      <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${tone}`}>
         {d}/{m}/{y}
       </span>
-      {undated ? <span className="text-[10px] text-slate-400">+ {item.undated} sin fecha</span> : null}
+      <span className="whitespace-nowrap text-[10px] text-slate-400">
+        {Number(lots[0]?.quantity ?? 0)} {item.unit}
+        {lots.length > 1 ? ` · +${lots.length - 1} fecha${lots.length > 2 ? "s" : ""}` : ""}
+        {undated ? ` · ${item.undated} sin fecha` : ""}
+      </span>
     </span>
   )
 }

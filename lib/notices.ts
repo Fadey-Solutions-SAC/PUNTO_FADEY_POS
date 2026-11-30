@@ -40,16 +40,27 @@ export async function listNotices(ctx: TenantContext): Promise<SystemNotice[]> {
     include: { product: { select: { name: true, baseUnit: { select: { symbol: true } } } } },
     orderBy: { expiresAt: "asc" },
   })
+  // Stock total de cada producto: para decir «de N en stock» cuando solo vence una parte.
+  const totals = new Map(
+    (
+      await prisma.stockBalance.findMany({
+        where: { businessId: ctx.businessId, warehouseId: ctx.warehouseId, productId: { in: [...new Set(lots.map((lot) => lot.productId))] } },
+        select: { productId: true, quantity: true },
+      })
+    ).map((row) => [row.productId, row.quantity]),
+  )
   const expiryNotices: SystemNotice[] = []
   for (const lot of lots) {
     if (!lot.expiresAt) continue
+    const total = totals.get(lot.productId) ?? 0
+    const part = total > lot.quantity ? ` (de ${formatQty(total)} en stock)` : ""
     const days = Math.round((expiryDay(lot.expiresAt).getTime() - startOfDay(new Date()).getTime()) / DAY)
     const stage = days <= 15 ? "15" : "30"
     expiryNotices.push({
       id: `exp${stage}-${lot.id}`,
       kind: "expiry",
       title: lot.product.name,
-      detail: `${formatQty(lot.quantity)} ${lot.product.baseUnit.symbol} ${expiryLabel(lot.expiresAt)}${stage === "15" ? " · ¡urgente!" : ""}`,
+      detail: `${formatQty(lot.quantity)} ${lot.product.baseUnit.symbol} ${expiryLabel(lot.expiresAt)}${part}${stage === "15" ? " · ¡urgente!" : ""}`,
       href: "/inventario/alertas",
     })
   }

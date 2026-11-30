@@ -186,6 +186,13 @@ function PreviewDialog({ preview, onClose, onApplied }: { preview: Preview; onCl
             </table>
           ) : null}
 
+          {updated.some((row) => row.changes.some((change) => change.startsWith("Vence:"))) ? (
+            <p className="rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-800">
+              ¿Llegó mercadería nueva con otra fecha? Regístrala en <b>Compras → Recepción</b> o súbele la cantidad en la <b>plantilla de stock</b> de
+              Almacenes: así la fecha nueva queda solo para lo que entra y lo anterior conserva la suya.
+            </p>
+          ) : null}
+
           {!created.length && !updated.length ? (
             <p className="rounded-xl bg-slate-50 px-3 py-6 text-center text-sm text-slate-500">
               No hay cambios: los datos son iguales a los del sistema. Modifica productos o escribe nuevos en las filas verdes del final.

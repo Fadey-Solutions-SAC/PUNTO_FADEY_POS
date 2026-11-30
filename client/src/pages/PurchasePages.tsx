@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { Link, useParams } from "react-router-dom"
 import { getPayables, getPurchaseDetail, payPurchaseNow, receivePurchaseNow, type PayableRow } from "../api"
+import { ExpiryField, expiryConfirmText, useExpiryInfo } from "../components/ExpiryField"
 
 type Detail = Awaited<ReturnType<typeof getPurchaseDetail>>
 
@@ -21,6 +22,7 @@ export function PurchaseDetailPage() {
   const [amount, setAmount] = useState("")
   const [method, setMethod] = useState<"CASH" | "TRANSFER" | "OTHER">("TRANSFER")
   const [lots, setLots] = useState<Record<string, { lotCode?: string; expiresAt?: string }>>({})
+  const expiryInfo = useExpiryInfo()
 
   const load = useCallback(
     () =>
@@ -38,7 +40,14 @@ export function PurchaseDetailPage() {
   }, [load])
 
   async function onReceive() {
-    if (!window.confirm("¿Recibir la mercadería? El stock de todos los productos pendientes aumentará ahora.")) return
+    const question = expiryConfirmText(
+      (data?.lines ?? [])
+        .filter((line) => !line.fullyReceived)
+        .map((line) => ({ name: line.description, value: lots[line.id]?.expiresAt ?? "", item: line.productId ? expiryInfo.get(line.productId) : undefined })),
+    )
+    if (!window.confirm(`${question ? `${question}
+
+` : ""}¿Recibir la mercadería? El stock de todos los productos pendientes aumentará ahora.`)) return
     setBusy(true)
     setError("")
     try {
@@ -115,18 +124,18 @@ export function PurchaseDetailPage() {
           </button>
           {data.lines.some((line) => !line.fullyReceived) ? (
             <div className="w-full space-y-2 rounded-xl bg-white/70 p-3">
-              <p className="text-xs font-semibold text-amber-900">Fecha de vencimiento (opcional): cada compra con fecha queda como un grupo aparte y avisa 30 y 15 días antes.</p>
+              <p className="text-xs font-semibold text-amber-900">Fecha de vencimiento: es solo de esta mercadería (lo que ya tenías conserva su fecha) y avisa 30 y 15 días antes.</p>
               {data.lines
                 .filter((line) => !line.fullyReceived)
                 .map((line) => (
-                  <div key={line.id} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_12rem] sm:items-center">
-                    <span className="truncate text-sm font-medium text-slate-700">{line.description}</span>
-                    <input
-                      type="date"
-                      aria-label="Vence"
-                      className="h-9 rounded-lg border border-slate-200 px-2 text-sm"
+                  <div key={line.id} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_16rem] sm:items-start">
+                    <span className="truncate pt-2 text-sm font-medium text-slate-700">{line.description}</span>
+                    <ExpiryField
+                      name={line.description}
+                      item={line.productId ? expiryInfo.get(line.productId) : undefined}
+                      className="h-9 w-full rounded-lg border border-slate-200 px-2 text-sm"
                       value={lots[line.id]?.expiresAt ?? ""}
-                      onChange={(e) => setLots((current) => ({ ...current, [line.id]: { ...current[line.id], expiresAt: e.target.value } }))}
+                      onChange={(value) => setLots((current) => ({ ...current, [line.id]: { ...current[line.id], expiresAt: value } }))}
                     />
                   </div>
                 ))}

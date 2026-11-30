@@ -73,8 +73,14 @@ async function sheetData(ctx: TenantContext) {
     orderBy: { expiresAt: "asc" },
   })
   const expiry = new Map<string, string>()
-  for (const lot of lots) if (lot.expiresAt && !expiry.has(lot.productId)) expiry.set(lot.productId, isoDay(lot.expiresAt))
-  return { warehouses, products, expiry }
+  const expiryDates = new Map<string, Set<string>>()
+  for (const lot of lots) {
+    if (!lot.expiresAt) continue
+    const iso = isoDay(lot.expiresAt)
+    if (!expiry.has(lot.productId)) expiry.set(lot.productId, iso)
+    expiryDates.set(lot.productId, (expiryDates.get(lot.productId) ?? new Set()).add(iso))
+  }
+  return { warehouses, products, expiry, expiryDates }
 }
 
 export async function buildStockSheet(ctx: TenantContext) {
@@ -182,6 +188,15 @@ export type StockSheetDate = {
   next: string
   /** aaaa-mm-dd */
   nextIso: string
+  /**
+   * new: subió el stock → la fecha es solo de lo que entra (lo anterior conserva sus fechas).
+   * fix: no subió el stock → corrige la fecha de todo el stock.
+   */
+  mode: "new" | "fix"
+  /** Cantidad que entra por almacén (modo new). */
+  added: { warehouseId: string; quantity: string }[]
+  /** Explicación corta para la vista previa. */
+  note: string
 }
 
 export type StockSheetChange = {
@@ -206,7 +221,7 @@ export async function readStockSheet(ctx: TenantContext, file: Buffer) {
   }
   const sheet = book.worksheets[0]
   if (!sheet) throw new AppError("El archivo no tiene hojas")
-  const { warehouses, products, expiry } = await sheetData(ctx)
+  const { warehouses, products, expiry, expiryDates } = await sheetData(ctx)
   const byId = new Map(products.map((product) => [product.id, product]))
   const byName = new Map(products.map((product) => [product.name.trim().toUpperCase(), product]))
   const warehouseByName = new Map(warehouses.map((warehouse) => [warehouse.name.trim().toUpperCase(), warehouse]))
@@ -247,14 +262,9 @@ export async function readStockSheet(ctx: TenantContext, file: Buffer) {
       errors.push(`Fila ${rowNumber}: no encontré el producto "${name || id}"`)
       return
     }
-    if (expiryCol) {
-      const day = readDay(row.getCell(expiryCol).value)
-      if (day === null) errors.push(`Fila ${rowNumber} (${product.name}): la fecha de vencimiento no se entiende (usa dd/mm/aaaa)`)
-      else if (day && day !== expiry.get(product.id)) {
-        const current = expiry.get(product.id)
-        dates.push({ productId: product.id, product: product.name, current: current ? dayLabel(current) : "Sin fecha", next: dayLabel(day), nextIso: day })
-      }
-    }
+    const day = expiryCol ? readDay(row.getCell(expiryCol).value) : ""
+    if (day === null) errors.push(`Fila ${rowNumber} (${product.name}): la fecha de vencimiento no se entiende (usa dd/mm/aaaa)`)
+    const changesBefore = changes.length
     const balances = new Map(product.balances.map((item) => [item.warehouseId, item.quantity]))
     for (const { col, warehouse } of stockCols) {
       const raw = cellText(row.getCell(col).value).replace(/\s/g, "").replace(",", ".")
@@ -288,6 +298,48 @@ export async function readStockSheet(ctx: TenantContext, file: Buffer) {
         diff: `${diff > 0 ? "+" : "-"}${formatQty(Math.abs(diff))}`,
       })
     }
+    if (day && day !== expiry.get(product.id)) {
+      const current = expiry.get(product.id)
+      const unit = product.baseUnit.symbol
+      const added = changes
+        .slice(changesBefore)
+        .filter((change) => change.diff.startsWith("+"))
+        .map((change) => ({ warehouseId: change.warehouseId, quantity: change.diff.slice(1) }))
+      const total = (balances: Map<string, number>) => [...balances.values()].reduce((sum, value) => sum + value, 0)
+      if (added.length) {
+        const addedText = added.map((item) => item.quantity).reduce((sum, value) => sum + Number(value), 0)
+        const kept = formatQty(total(balances))
+        dates.push({
+          productId: product.id,
+          product: product.name,
+          current: current ? dayLabel(current) : "Sin fecha",
+          next: dayLabel(day),
+          nextIso: day,
+          mode: "new",
+          added,
+          note:
+            total(balances) > 0
+              ? `Mercadería nueva: ${addedText} ${unit} vencen el ${dayLabel(day)}. Las ${kept} ${unit} que ya tenías conservan su fecha.`
+              : `Mercadería nueva: ${addedText} ${unit} vencen el ${dayLabel(day)}.`,
+        })
+      } else if (total(balances) > 0) {
+        const several = (expiryDates.get(product.id)?.size ?? 0) > 1
+        dates.push({
+          productId: product.id,
+          product: product.name,
+          current: current ? dayLabel(current) : "Sin fecha",
+          next: dayLabel(day),
+          nextIso: day,
+          mode: "fix",
+          added: [],
+          note: several
+            ? `Corrección: tenía varias fechas; todo el stock quedará con ${dayLabel(day)}. Si son fechas distintas, súbele la cantidad nueva en vez de cambiar la fecha.`
+            : `Corrección: todo el stock (${formatQty(total(balances))} ${unit}) quedará con ${dayLabel(day)}.`,
+        })
+      } else {
+        errors.push(`Fila ${rowNumber} (${product.name}): sin stock; la fecha se registra cuando entre mercadería`)
+      }
+    }
   })
   return { rows, changes, dates, errors }
 }
@@ -314,9 +366,35 @@ export async function applyStockSheet(ctx: TenantContext, file: Buffer) {
       failed.push(`${change.product} (${change.warehouse}): ${error instanceof Error ? error.message : "no se pudo ajustar"}`)
     }
   }
-  // Fechas de vencimiento: después de ajustar el stock, todo el stock de cada almacén queda con la fecha nueva.
+  // Fechas de vencimiento (después de ajustar el stock):
+  // - new: solo lo que entró recibe la fecha nueva; lo anterior conserva sus fechas.
+  // - fix: todo el stock de cada almacén queda con la fecha.
   let datesApplied = 0
   for (const item of read.dates) {
+    if (item.mode === "new") {
+      try {
+        for (const add of item.added) {
+          const warehouse = warehouseNames.get(add.warehouseId) ?? ctx.warehouseName
+          const owned = await prisma.lot.findMany({
+            where: { businessId: ctx.businessId, warehouseId: add.warehouseId, productId: item.productId, quantity: { gt: 0 }, expiresAt: { not: null } },
+          })
+          await correctExpiryGroups(
+            { ...ctx, warehouseId: add.warehouseId, warehouseName: warehouse },
+            {
+              productId: item.productId,
+              lots: [
+                ...owned.map((lot) => ({ id: lot.id, expiresAt: isoDay(lot.expiresAt!), quantity: formatQty(lot.quantity) })),
+                { expiresAt: item.nextIso, quantity: add.quantity },
+              ],
+            },
+          )
+        }
+        datesApplied++
+      } catch (error) {
+        failed.push(`${item.product} (vencimiento): ${error instanceof Error ? error.message : "no se pudo guardar"}`)
+      }
+      continue
+    }
     const balances = await prisma.stockBalance.findMany({
       where: { businessId: ctx.businessId, productId: item.productId, quantity: { gt: 0 } },
       include: { warehouse: { select: { name: true } } },

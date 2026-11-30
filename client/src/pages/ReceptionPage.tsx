@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { getPurchaseReception, postPurchaseReception } from "../api"
+import { ExpiryField, expiryConfirmText, useExpiryInfo } from "../components/ExpiryField"
 
 export function ReceptionPage() {
   const navigate = useNavigate()
@@ -17,6 +18,7 @@ export function ReceptionPage() {
   const [payMethod, setPayMethod] = useState<"CASH" | "TRANSFER" | "OTHER">("TRANSFER")
   const [payAmount, setPayAmount] = useState("")
   const [lots, setLots] = useState<Record<string, { lotCode?: string; expiresAt?: string }>>({})
+  const expiryInfo = useExpiryInfo()
 
   useEffect(() => {
     getPurchaseReception()
@@ -36,6 +38,14 @@ export function ReceptionPage() {
   }, 0)
 
   async function onSubmit() {
+    if (receiveNow) {
+      const question = expiryConfirmText(
+        rows
+          .filter((row) => Number(row.quantity) > 0)
+          .map((row) => ({ name: row.name, value: lots[row.productId]?.expiresAt ?? "", item: expiryInfo.get(row.productId) })),
+      )
+      if (question && !window.confirm(question)) return
+    }
     setPending(true)
     setError("")
     try {
@@ -214,12 +224,11 @@ export function ReceptionPage() {
                     </td>
                     {receiveNow ? (
                       <td className="px-3 py-2">
-                        <input
-                          type="date"
-                          aria-label={`Vencimiento de ${row.name}`}
-                          className="h-10 rounded-xl border border-amber-300 bg-amber-50/50 px-2 text-sm"
+                        <ExpiryField
+                          name={row.name}
+                          item={expiryInfo.get(row.productId)}
                           value={lots[row.productId]?.expiresAt ?? ""}
-                          onChange={(e) => setLots((current) => ({ ...current, [row.productId]: { ...current[row.productId], expiresAt: e.target.value } }))}
+                          onChange={(value) => setLots((current) => ({ ...current, [row.productId]: { ...current[row.productId], expiresAt: value } }))}
                         />
                       </td>
                     ) : null}
@@ -230,7 +239,7 @@ export function ReceptionPage() {
           </div>
           {receiveNow ? (
             <p className="text-xs text-slate-500">
-              <b>Vence:</b> si pones la fecha, esa cantidad queda como un lote propio con aviso 30 y 15 días antes. Sin fecha se registra igual, sin aviso.
+              <b>Vence:</b> la fecha es solo de esta mercadería; lo que ya tenías conserva su fecha y al vender sale primero lo que vence antes. Avisa 30 y 15 días antes. Sin fecha se registra igual, sin aviso.
             </p>
           ) : null}
           <div className="grid gap-3 md:grid-cols-2">

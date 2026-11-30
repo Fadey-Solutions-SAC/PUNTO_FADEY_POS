@@ -324,6 +324,7 @@ export function registerPurchasesRoutes(app: Express) {
         canPay: purchase.status !== "CANCELLED" && debt > 0,
         lines: purchase.lines.map((line) => ({
           id: line.id,
+          productId: line.productId,
           description: line.description,
           quantityLabel: formatQty(line.quantity),
           receivedLabel: formatQty(Math.round((line.receivedBase / Math.max(1, line.factorToBase)) * 10_000)),
