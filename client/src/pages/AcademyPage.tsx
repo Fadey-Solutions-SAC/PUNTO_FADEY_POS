@@ -485,7 +485,7 @@ export function AcademyPage() {
               </Link>
             </>
           ) : (
-            <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">Pronto el administrador cargará los videos tutoriales. Vuelve más tarde.</p>
+            <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">Pronto se cargarán los videos tutoriales. Vuelve más tarde.</p>
           )}
         </section>
       ) : (
@@ -569,7 +569,7 @@ export function AcademyPage() {
 }
 
 // ---------------------------------------------------------------------------
-// Administración (dueño y administrador)
+// Administración (solo el administrador maestro, modo configuración)
 // ---------------------------------------------------------------------------
 
 const EMPTY_FORM: AcademyVideoForm = { url: "", title: "", description: "", category: "", isActive: true }

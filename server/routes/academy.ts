@@ -30,7 +30,7 @@ function videoInput(body: unknown): AcademyVideoInput {
   }
 }
 
-/** FADEY Academia: ver videos y avance (todos con sesión) y administración (dueño y administrador). */
+/** FADEY Academia: ver videos y avance (todos con sesión) y administración (solo el administrador maestro, modo configuración). */
 export function registerAcademyRoutes(app: Express) {
   app.get("/api/academy", requireApiTenant, async (req: AuthedRequest, res) => {
     try {
@@ -53,7 +53,7 @@ export function registerAcademyRoutes(app: Express) {
   // Administración.
   app.use("/api/academy/admin", requireApiTenant, (req: AuthedRequest, res, next) => {
     if (!canManageAcademy(req.tenant!)) {
-      res.status(403).json({ error: "Solo el dueño o el administrador pueden administrar la Academia" })
+      res.status(403).json({ error: "Solo el administrador maestro (modo configuración) puede administrar la Academia" })
       return
     }
     next()

@@ -6,17 +6,18 @@ import type { TenantContext } from "@/lib/types"
 /**
  * FADEY Academia: videos tutoriales de YouTube por negocio y el avance de cada usuario.
  * Todos los usuarios con sesión ven los videos activos y guardan su avance;
- * solo el dueño y el administrador agregan, editan, ordenan, activan o desactivan videos.
+ * solo el administrador maestro (modo configuración) agrega, edita, ordena, activa o desactiva videos;
+ * el dueño y los demás usuarios solo se capacitan.
  */
 
 export const ACADEMY_LIMITS = { title: 120, description: 600, category: 40 }
 
-export function canManageAcademy(ctx: Pick<TenantContext, "role">) {
-  return ctx.role === "OWNER" || ctx.role === "ADMIN"
+export function canManageAcademy(ctx: Pick<TenantContext, "configMode">) {
+  return ctx.configMode === true
 }
 
-export function assertManageAcademy(ctx: Pick<TenantContext, "role">) {
-  if (!canManageAcademy(ctx)) throw new AppError("Solo el dueño o el administrador pueden administrar la Academia")
+export function assertManageAcademy(ctx: Pick<TenantContext, "configMode">) {
+  if (!canManageAcademy(ctx)) throw new AppError("Solo el administrador maestro (modo configuración) puede administrar la Academia")
 }
 
 const ID = /^[A-Za-z0-9_-]{11}$/
