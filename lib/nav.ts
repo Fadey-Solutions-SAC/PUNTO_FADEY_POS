@@ -56,6 +56,7 @@ const NAV: NavGroup[] = [
   },
   { title: "Facturación electrónica", items: [{ href: "/facturacion", label: "Comprobantes", permission: "billing" }] },
   { title: "Informes", items: [{ href: "/informes", label: "Informes", permission: "reports" }] },
+  { title: "Capacitación", items: [{ href: "/academia", label: "FADEY Academia" }] },
   { title: "Configuración", items: [{ href: "/configuracion", label: "Configuración", permission: "settings" }] },
 ]
 

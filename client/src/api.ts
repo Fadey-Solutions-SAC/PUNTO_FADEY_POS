@@ -1895,3 +1895,91 @@ export function getPixAlerts() {
 export function clearPix() {
   return request<{ ok: true }>("/api/pix", { method: "DELETE" })
 }
+
+// ---- FADEY Academia ----
+export type AcademyVideo = {
+  id: string
+  number: number
+  title: string
+  description: string
+  category: string
+  youtubeId: string
+  url: string
+  watched: boolean
+  completed: boolean
+  completedAt: string | null
+  lastWatchedAt: string | null
+}
+
+export type AcademyData = {
+  userName: string
+  canManage: boolean
+  videos: AcademyVideo[]
+  progress: { done: number; total: number; percent: number }
+  nextId: string | null
+  lastId: string | null
+}
+
+export type AcademyAdminVideo = {
+  id: string
+  number: number | null
+  title: string
+  description: string
+  category: string
+  youtubeId: string
+  url: string
+  isActive: boolean
+  completedBy: number
+  updatedAt: string
+}
+
+export type AcademyAdminData = { videos: AcademyAdminVideo[]; categories: string[] }
+
+export type AcademyVideoForm = { url: string; title: string; description: string; category: string; isActive: boolean }
+
+export type AcademyImportRow = { line: number; title: string; url: string; category: string; description: string; youtubeId: string | null; error: string | null }
+
+export function getAcademy() {
+  return request<AcademyData>("/api/academy")
+}
+
+export function saveAcademyProgress(videoId: string, action: "watch" | "complete" | "uncomplete") {
+  return request<AcademyData>(`/api/academy/${encodeURIComponent(videoId)}/progress`, {
+    method: "POST",
+    body: JSON.stringify({ action }),
+  })
+}
+
+export function getAcademyAdmin() {
+  return request<AcademyAdminData>("/api/academy/admin")
+}
+
+export function createAcademyVideo(form: AcademyVideoForm) {
+  return request<AcademyAdminData>("/api/academy/admin/videos", { method: "POST", body: JSON.stringify(form) })
+}
+
+export function updateAcademyVideo(id: string, form: AcademyVideoForm) {
+  return request<AcademyAdminData>(`/api/academy/admin/videos/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(form) })
+}
+
+export function setAcademyVideoActive(id: string, isActive: boolean) {
+  return request<AcademyAdminData>(`/api/academy/admin/videos/${encodeURIComponent(id)}/active`, {
+    method: "POST",
+    body: JSON.stringify({ isActive }),
+  })
+}
+
+export function deleteAcademyVideo(id: string) {
+  return request<AcademyAdminData>(`/api/academy/admin/videos/${encodeURIComponent(id)}`, { method: "DELETE" })
+}
+
+export function reorderAcademyVideos(ids: string[]) {
+  return request<AcademyAdminData>("/api/academy/admin/order", { method: "POST", body: JSON.stringify({ ids }) })
+}
+
+export function importAcademyVideos(text: string, dryRun: boolean) {
+  return request<{ rows: AcademyImportRow[]; imported: number; admin: AcademyAdminData | null }>("/api/academy/admin/import", {
+    method: "POST",
+    body: JSON.stringify({ text, dryRun }),
+  })
+}

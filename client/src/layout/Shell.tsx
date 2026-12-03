@@ -11,6 +11,7 @@ import {
   FileBarChart,
   ClipboardList,
   FileText,
+  GraduationCap,
   History,
   LayoutDashboard,
   Lock,
@@ -96,6 +97,7 @@ const VITE_HREF: Record<string, string> = {
   "/facturacion": "/facturacion",
   "/informes": "/informes",
   "/configuracion": "/configuracion",
+  "/academia": "/academia",
 }
 
 const ICONS: Record<string, LucideIcon> = {
@@ -137,6 +139,7 @@ const ICONS: Record<string, LucideIcon> = {
   "/facturacion": FileText,
   "/informes": PieChart,
   "/configuracion": Settings,
+  "/academia": GraduationCap,
 }
 
 const GROUP_NOTE: Record<string, string> = {
@@ -150,6 +153,7 @@ const GROUP_NOTE: Record<string, string> = {
   "Facturación electrónica": "Comprobantes del negocio",
   Informes: "Reportes de ventas y caja",
   Configuración: "Datos y opciones del sistema",
+  Capacitación: "Videos tutoriales del sistema",
 }
 
 function themeStyle(id?: string | null): CSSProperties {
@@ -191,6 +195,7 @@ function screenTitle(pathname: string, navLabel?: string) {
   if (pathname === "/productos/codigos") return "Códigos de barras"
   if (pathname === "/productos/precios") return "Listas de precios"
   if (pathname === "/facturacion") return "Facturación electrónica"
+  if (pathname === "/academia/administrar") return "Administrar Academia"
   return navLabel ?? "Punto Fadey"
 }
 

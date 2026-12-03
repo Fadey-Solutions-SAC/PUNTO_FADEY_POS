@@ -923,3 +923,37 @@ model OfflineOp {
 
   @@index([businessId, createdAt])
 }
+
+/// FADEY Academia: videos tutoriales de YouTube de cada negocio (los carga el dueño o el administrador).
+/// Sin relaciones, para no tocar las tablas existentes.
+model AcademyVideo {
+  id          String   @id @default(cuid())
+  businessId  String
+  position    Int      @default(0)
+  title       String
+  description String   @default("")
+  category    String   @default("General")
+  youtubeId   String
+  url         String
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([businessId, position])
+}
+
+/// FADEY Academia: avance de cada usuario por video (visto y completado).
+model AcademyProgress {
+  id            String    @id @default(cuid())
+  businessId    String
+  userId        String
+  videoId       String
+  views         Int       @default(0)
+  completed     Boolean   @default(false)
+  completedAt   DateTime?
+  lastWatchedAt DateTime  @default(now())
+
+  @@unique([userId, videoId])
+  @@index([businessId, userId])
+  @@index([videoId])
+}

@@ -5,6 +5,7 @@ import { startOfflineSync } from "./offline"
 import { OfflineTicketPage, SyncPage } from "./pages/OfflinePages"
 import { Shell } from "./layout/Shell"
 import { CountSheetPage, CountsPage } from "./pages/CountPages"
+import { AcademyAdminPage, AcademyPage } from "./pages/AcademyPage"
 import { AlertsPage } from "./pages/AlertsPage"
 import { BarcodesPage } from "./pages/BarcodesPage"
 import { BillingPage } from "./pages/BillingPage"
@@ -205,6 +206,8 @@ export function App() {
           <Route path="facturacion" element={<BillingPage />} />
           <Route path="informes" element={<ReportsPage />} />
           <Route path="configuracion" element={<SettingsPage />} />
+          <Route path="academia" element={<AcademyPage />} />
+          <Route path="academia/administrar" element={<AcademyAdminPage />} />
           <Route path="pendiente/*" element={<PendingPage />} />
         </Route>
       ) : (
