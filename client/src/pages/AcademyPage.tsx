@@ -318,7 +318,7 @@ export function AcademyPage() {
             <p className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em]">
               <GraduationCap size={14} /> Capacitación
             </p>
-            <h2 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">FADEY Academia</h2>
+            <h2 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">Academia</h2>
             <p className="mt-1.5 text-sm leading-relaxed text-white/85">
               Aprende a usar Punto FADEY paso a paso con videos cortos. Míralos aquí mismo, a tu ritmo, y marca cada uno al terminarlo.
             </p>

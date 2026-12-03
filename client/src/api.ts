@@ -119,7 +119,7 @@ export type PanelBootstrap = {
   /** Lector de código (USB/Bluetooth) activado en Configuración. */
   hardwareReader?: boolean
   notices?: PanelNotice[]
-  nav: { title: string; items: { href: string; label: string }[] }[]
+  nav: { title: string; items: { href: string; label: string; badge?: string }[] }[]
   permissions: {
     cash: boolean
     cashClose: boolean

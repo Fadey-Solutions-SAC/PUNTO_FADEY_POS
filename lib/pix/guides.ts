@@ -229,6 +229,22 @@ export const GUIDES: Guide[] = [
     steps: ["Elige el tipo en el panel lateral, el rango de fechas y filtros a la derecha.", "Exporta a Excel/CSV o PDF."],
   },
   {
+    id: "academia",
+    title: "Academia",
+    href: "/academia",
+    keywords: ["academia", "fadey academia", "capacitacion", "capacitarme", "tutorial", "tutoriales", "video", "videos", "aprender", "aprender a usar", "curso", "clases", "entrenamiento", "induccion"],
+    purpose: [
+      "Capacitarte con 20 videos cortos de Punto Fadey, uno por módulo, sin salir del sistema.",
+      "Ver tu avance: cada video se marca como completado al terminarlo y el avance es de cada usuario.",
+    ],
+    steps: [
+      "Entra a «Academia» en el menú (grupo Capacitación).",
+      "Pulsa «Continuar aprendiendo» para ir al siguiente video que te falta, o busca el tema (venta, caja, stock…).",
+      "Mira el video ahí mismo; al terminar se marca solo, o usa «Marcar como completado». Puedes volver a verlo cuando quieras.",
+    ],
+    tips: ["Videos: 1 Panel principal · 2 Caja · 3 Ingreso de caja · 4 Egreso de caja · 5 Historial de ventas · 6 Productos y marcas · 7 Almacenes · 8 Inventario y kardex · 9 Alertas de stock · 10 Informes de inventario · 11 Proveedores · 12 Requerimiento · 13 Recepción · 14 Historial de compras · 15 Clientes · 16 Historial de clientes · 17 Comprobantes · 18 Informes · 19 Configuración · 20 PIX.", "Solo el administrador maestro (modo configuración) agrega, edita u oculta videos; el dueño y los demás usuarios se capacitan."],
+  },
+  {
     id: "configuracion",
     title: "Configuración",
     href: "/configuracion",

@@ -335,8 +335,14 @@ export function Shell({ panel }: { panel: PanelBootstrap }) {
                         : "text-[var(--pf-panel-soft)] hover:bg-[var(--pf-panel-hover)] hover:text-[var(--pf-panel-ink)]"
                     }`}
                   >
-                    <Icon size={18} strokeWidth={1.75} className={active ? "text-[var(--pf-panel-ink)]" : "text-[var(--pf-panel-dim)]"} />
+                    <span className="relative shrink-0">
+                      <Icon size={18} strokeWidth={1.75} className={active ? "text-[var(--pf-panel-ink)]" : "text-[var(--pf-panel-dim)]"} />
+                      {rail && item.badge ? <span aria-hidden className="absolute -right-1 -top-1 size-2 rounded-full bg-amber-400 ring-2 ring-[var(--pf-panel)]" /> : null}
+                    </span>
                     {rail ? null : <span className="truncate">{item.label}</span>}
+                    {!rail && item.badge ? (
+                      <span className="ml-auto shrink-0 rounded-full bg-amber-400 px-1.5 py-px text-[10px] font-bold uppercase tracking-wide text-amber-950">{item.badge}</span>
+                    ) : null}
                   </NavLink>
                 )
               })}

@@ -3,6 +3,8 @@ import { can, type Permission, type PermissionGrant, type Role } from "@/lib/rol
 export type NavItem = {
   href: string
   label: string
+  /** Etiqueta corta junto al nombre en el menú (ej. «Nuevo»). */
+  badge?: string
   permission?: Permission
   anyOf?: Permission[]
 }
@@ -56,7 +58,7 @@ const NAV: NavGroup[] = [
   },
   { title: "Facturación electrónica", items: [{ href: "/facturacion", label: "Comprobantes", permission: "billing" }] },
   { title: "Informes", items: [{ href: "/informes", label: "Informes", permission: "reports" }] },
-  { title: "Capacitación", items: [{ href: "/academia", label: "FADEY Academia" }] },
+  { title: "Capacitación", items: [{ href: "/academia", label: "Academia", badge: "Nuevo" }] },
   { title: "Configuración", items: [{ href: "/configuracion", label: "Configuración", permission: "settings" }] },
 ]
 

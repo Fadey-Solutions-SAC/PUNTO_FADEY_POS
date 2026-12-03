@@ -613,6 +613,29 @@ export const FEATURES: Feature[] = [
     how: ["Saca antes una copia de seguridad.", "Configuración → Copias de seguridad → **Borrar todos los datos**, contraseña de configuración y confirmar."],
   },
   {
+    id: "academia",
+    title: "Academia (videos tutoriales)",
+    where: "Menú → Capacitación → Academia",
+    href: "/academia",
+    keywords: ["academia", "fadey academia", "capacitacion", "capacitarme", "tutorial", "tutoriales", "video tutorial", "videos", "ver video", "aprender", "aprender a usar", "curso", "clases", "como aprendo", "induccion", "entrenar personal", "capacitar cajero", "capacitar", "capacito", "capacitar personal", "capacito a un cajero", "capacitar a un cajero", "capacitar a mi personal", "ensenar a usar", "entrenar al cajero"],
+    what: "20 videos cortos de Punto Fadey, uno por módulo, que se ven dentro del sistema. Cada usuario tiene su propio avance.",
+    how: [
+      "Entra a **Academia** en el menú.",
+      "Pulsa **Continuar aprendiendo** (te lleva al siguiente video sin completar) o busca el tema y toca la tarjeta.",
+      "Al terminar el video se marca solo como completado; también puedes pulsar **Marcar como completado** o **Volver a ver**.",
+    ],
+    tips: ["Videos: 1 Panel principal · 2 Caja · 3 Ingreso de caja · 4 Egreso de caja · 5 Historial de ventas · 6 Productos y marcas · 7 Almacenes · 8 Inventario y kardex · 9 Alertas de stock · 10 Informes de inventario · 11 Proveedores · 12 Requerimiento · 13 Recepción · 14 Historial de compras · 15 Clientes · 16 Historial de clientes · 17 Comprobantes · 18 Informes · 19 Configuración · 20 PIX.", "Para capacitar a un cajero nuevo: que entre con su usuario y siga la Academia; su avance queda guardado."],
+  },
+  {
+    id: "academia-admin",
+    title: "Administrar los videos de la Academia",
+    where: "Academia → Administrar (solo en modo configuración)",
+    href: "/academia",
+    keywords: ["agregar video", "subir video", "cambiar video", "editar video", "ocultar video", "ordenar videos", "administrar academia", "enlace de youtube"],
+    what: "Agregar, editar, ordenar, ocultar o cambiar el enlace de YouTube de los videos. Solo lo puede hacer el administrador maestro (modo configuración); el dueño y los demás usuarios solo se capacitan.",
+    how: ["Entra en modo configuración (usuario vacío y contraseña de configuración).", "Academia → **Administrar** → Agregar video, Pegar lista, Editar, Enlace, flechas para ordenar o Activo/Inactivo."],
+  },
+  {
     id: "pix",
     title: "PIX, el asistente",
     where: "Botón PIX del encabezado",
@@ -651,6 +674,7 @@ export const SCREEN: Record<string, string> = {
   "/facturacion": "Comprobantes",
   "/informes": "Informes",
   "/configuracion": "Configuración",
+  "/academia": "Academia",
 }
 
 /* ───────────── Búsqueda ───────────── */
