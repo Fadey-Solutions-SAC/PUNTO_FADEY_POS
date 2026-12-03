@@ -28,6 +28,7 @@ import { registerSettingsRoutes } from "./routes/settings"
 import { registerUsersRoutes } from "./routes/users"
 import { registerPixRoutes } from "./routes/pix"
 import { registerAcademyRoutes } from "./routes/academy"
+import { seedAcademyDefaults } from "../lib/academy-seed"
 import { APP_VERSION, formatAppVersion } from "../lib/version"
 import { autoBackup } from "../lib/backup"
 import { prisma } from "../lib/db"
@@ -168,6 +169,13 @@ prisma.brand
     if (changed) console.log(`[marcas] ${changed} marca(s) pasaron a mayúsculas`)
   })
   .catch((error) => console.error("[marcas] no se pudo actualizar:", errorMessage(error)))
+
+// FADEY Academia: los 20 tutoriales iniciales, una sola vez por negocio.
+seedAcademyDefaults()
+  .then((count) => {
+    if (count) console.log(`[academia] videos iniciales cargados en ${count} negocio(s)`)
+  })
+  .catch((error) => console.error("[academia] no se pudieron cargar los videos iniciales:", errorMessage(error)))
 
 // Copia automática diaria (se guardan las últimas 7 en el disco, junto a la base).
 const runAutoBackup = () => {

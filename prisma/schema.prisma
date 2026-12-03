@@ -957,3 +957,9 @@ model AcademyProgress {
   @@index([businessId, userId])
   @@index([videoId])
 }
+
+/// FADEY Academia: marca de que ya se cargaron los videos iniciales del negocio (una sola vez).
+model AcademySetting {
+  businessId String   @id
+  seededAt   DateTime @default(now())
+}
